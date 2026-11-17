@@ -1,0 +1,46 @@
+# Downloaded toolchains, SDKs, decompiled game code, debug keystore
+/.cache/
+
+# Third-party reference checkouts (AssetRipper, USCSandbox, SPIRV-*, glslang, HLSLcc, smol-v)
+/_ref/
+
+# Build outputs (APKs, multi-GB data)
+/build/
+
+# Scratch area: extracted game data, logs, screenshots, dumps
+/work/
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# .NET build output
+bin/
+obj/
+
+# Native build output
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.o
+*.so
+*.a
+
+# Android / signing
+*.apk
+*.idsig
+*.aab
+*.keystore
+*.jks
+
+# Logs and editor/OS noise
+*.log
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store

@@ -1,0 +1,23 @@
+# assembly                  type                                         method                                     action
+# DXGI adapter queries and the desktop display: neither exists on Android. 0 = the lowest preset.
+Mouse.dll                   MouseSettings.Utility.DeviceUtility          CalculateQualityLevelFromDeviceHardware    int:0
+# Checks the PC build's DLL hashes against a manifest at a Windows path; meaningless once rebuilt.
+ModificationDetection.dll   ModificationDetection.DllValidateOnLoad      ValidateBuild                              void
+# A catch-all '*/<Button>' resolves to >255 controls on Android (the touchscreen alone
+# has several buttons per touch), past InputSystem's per-binding limit. It only detects
+# which device type was used last, so split it per device type and leave touch out.
+# (Android keyboards expose >255 key controls too, hence anyKey.)
+Mouse.dll                   InputManager                                 Awake                                      binding */<Button> <Gamepad>/<Button>,<Keyboard>/anyKey,<Mouse>/<Button>
+# Screen.mainWindowDisplayInfo throws outside desktop standalone; answer with the phone's screen.
+*  redirect  UnityEngine.Screen::get_mainWindowDisplayInfo  MouseDroid.Compat.dll  MouseDroid.Compat::MainWindowDisplayInfo
+# TEMPORARY: rain runs on a compute shader, and compute shaders are not converted yet; its
+# Setup throws inside the main render pass and the whole camera goes black. Rain off until
+# tools/shader-port handles ComputeShader.
+Unity.RenderPipelines.Universal.Runtime.dll  UnityEngine.Rendering.Universal.Internal.Rain  Setup  bool:false
+# EXPERIMENT: volumetric lighting runs on compute shaders not yet converted. Off, to see
+# whether the black gameplay view comes from it. Remove once ComputeShader conversion lands.
+Unity.RenderPipelines.Universal.Runtime.dll  UnityEngine.Rendering.Universal.Internal.VolumetricLightingPass           Render  void
+Unity.RenderPipelines.Universal.Runtime.dll  UnityEngine.Rendering.Universal.Internal.VolumetricLightingCompositePass  Render  void
+# EXPERIMENT: MOUSE composites post-processed scene + offscreen UI into the backbuffer; off,
+# to test whether that composite is what leaves only the UI on a black screen.
+Unity.RenderPipelines.Universal.Runtime.dll  UnityEngine.Rendering.Universal.UniversalRenderingData  get_applyUIPostProcessToBackbuffer  bool:false

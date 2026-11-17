@@ -1,0 +1,215 @@
+# MouseDroid: progress report
+
+Android port of **MOUSE: P.I. For Hire** (Steam app 2416450), modelled on
+`D:\Games\SilksongAndroid`. Test device: Galaxy Z Fold (SM-F976B, Snapdragon
+"canoe", 12 GB RAM, Android 17).
+
+_Last updated: 2026-11-17._
+
+---
+
+## Status at a glance
+
+| Area | Status |
+| --- | --- |
+| Feasibility study | Done |
+| Stage 1: D3D11 → Vulkan shader converter | Done (9,301 / 9,302 programs; 749 / 749 in bundles) |
+| Stage 2: silent boot on the Fold | Done: first-run setup, title screen, 3D main menu, New Game starts |
+| Gameplay rendering | **Working** (2026-11-17): post-processing and deferred lighting correct on the Fold; volumetrics and rain still off (compute shaders) |
+| Audio | Silent by design (Wwise stubbed) |
+| Touch controls | Menus work by touch; no in-game FPS controls yet |
+| Launcher (Steam login / folder pick) | Not started |
+| On-device build (as Silksong does) | Not started; everything is built on the PC |
+
+---
+
+## Why MOUSE is harder than Silksong
+
+| | Silksong | MOUSE |
+| --- | --- | --- |
+| Unity | 6000.0.50f1 | 6000.3.13f1 (changeset `8c4f11e4fb20`) |
+| Steam depots | Linux depot with Vulkan shaders | **Windows only**: shaders are D3D11 bytecode only |
+| Player data | ~55 MB loose files | **4 GB `data.unity3d`** (101 scenes, ~11 GB uncompressed) + 4.1 GB Addressables |
+| Audio | Unity audio | **Wwise 2024.1.13** (Windows DLLs only; Android runtime needs an Audiokinetic account) |
+| Genre | 2D platformer | First-person shooter (needs aim-by-drag touch controls) |
+
+---
+
+## What was done
+
+### Stage 1: shader converter (`tools/shader-port/`)
+
+Unity's own Vulkan pipeline is DXBC → HLSLcc → GLSL → glslang → SPIR-V →
+SMOL-V. This port reproduces it:
+
+- **Format reverse-engineered**, documented in `tools/shader-port/FORMAT.md`:
+  - the shader blob containers (multi-segment LZ4), and the subprogram and parameter entries;
+  - the Vulkan code header: per-stage table, flags (`0x1` discard, `0x2` FragDepth), hashes;
+  - the binding encoding `stageMask<<24 | set<<16 | binding` and vertex channels `13 + location`.
+- **Oracles** used to check the format:
+  - MOUSE's Windows `unity default resources`, which holds D3D *and* Vulkan versions of the same 6000.3.13 compile;
+  - Silksong's Linux depot shaders;
+  - Star Walk 2 (Unity 6000.3.12), installed on the Fold.
+- **`dxbc.py`** rebuilds the RDEF chunk, which Unity strips, from Unity's parameter tables, padding constant buffers to keep D3D offsets.
+- **`glslfix.py`** post-processes HLSLcc's GLSL:
+  - fuses each texture with its sampler into one combined image sampler, as Unity's Vulkan shaders use;
+  - drops precision qualifiers;
+  - **flips `gl_Position.y`**: Unity's internal HLSLcc does this, the public one doesn't.
+- **`native/unityvk.exe`** wraps HLSLcc and glslang (built with MSVC from `_ref/native`), with `hlsl` and `spv` batch modes.
+- **`convert.py`** pairs D3D vertex and fragment variants by keyword, builds the Vulkan programs, and caches them by content hash in `.cache/shadercache`. A full run takes ~2 min.
+- **`smolv.py`** is a pure-Python SMOL-V codec, byte-identical to the C++ library.
+
+### Stage 2: building and running the game (all on the PC)
+
+| Step | Tool | Notes |
+| --- | --- | --- |
+| Toolchain | `.cache/unity-6000.3.13f1` | Android player module (MD5-verified) + IL2CPP/unityaot streamed from the Linux editor archive; portable .NET 8 SDK in `.cache/dotnet` |
+| Android InputSystem | `tools/packages/build_inputsystem.py` | 1.19.0 from packages.unity.com, compiled with Android defines; `SwitchProControllerHID` force-included because `Services.dll` references it |
+| Compat assembly | `tools/compat/` | `MouseDroid.Compat.dll`: Android stand-ins for desktop-only APIs |
+| IL patches | `tools/patcher/` (Mono.Cecil) + `patches.txt` | stub methods, redirect calls, split input bindings |
+| IL → C++ | `tools/build_game.sh` | `dotnet il2cpp.dll`, ~10 s |
+| Native build | `tools/il2cpp-build/build.py` | NDK 27 clang, 2,151 TUs in ~150 s; incremental by hash |
+| Native stubs | `tools/stubs/gen_stubs.py` | 14 `.so` exporting every imported entry (Wwise, Steam, GDK, Sentry, DLSS, GameBar, …) |
+| Player data | `tools/data-port/retarget_data.py` | stamps all files Android, converts shaders, sets `m_GraphicsAPIs = [Vulkan]`; reuses untouched LZ4 blocks (~1 min) |
+| Bundles | `tools/data-port/retarget_bundles.py` | same for 1,255 Addressables bundles (~2 min); `ONLY_SHADER_BUNDLES=1` rewrites just the 189 with shaders |
+| APK | `tools/apk/build_apk.sh` | Unity player + `MouseActivity` (points the engine at an external `data.apk`) + `libmousediag.so` |
+| Data package | `tools/apk/make_data.py` | stored zip with Android layout; repoints the catalog; rewrites bundle CRCs |
+| Deploy | `tools/deploy.sh` + `tools/apk/push_delta.py` | sends only changed 4 MiB chunks (~50 MB per code change), launches, saves log + screenshot to `work/` |
+| Diagnostics | `tools/apk/diag/` | write thread names to `<ext files>/diag_stacks` → native backtraces in logcat (tag `MouseDiag`) |
+
+### IL patches currently applied (`tools/patcher/patches.txt`)
+
+| Target | Change | Why |
+| --- | --- | --- |
+| `DeviceUtility.CalculateQualityLevelFromDeviceHardware` | return 0 | Uses DXGI and `Screen.mainWindowDisplayInfo` |
+| `DllValidateOnLoad.ValidateBuild` | no-op | Checks PC DLL hashes at a Windows path |
+| `InputManager.Awake` | `*/<Button>` → `<Gamepad>/<Button>` + `<Keyboard>/anyKey` + `<Mouse>/<Button>` | Catch-all binding exceeds InputSystem's 255-control limit on Android |
+| `Screen.get_mainWindowDisplayInfo` (all game code) | redirected to `MouseDroid.Compat` | Throws outside desktop standalone |
+| `Rain.Setup` | return false (**temporary**) | Rain uses a compute shader; its exception aborted the whole camera render |
+
+---
+
+## What worked
+
+- The whole Silksong approach carries over to Unity 6000.3: prebuilt `libunity`, a separately built `libil2cpp.so`, and player data read from an external zip.
+- **Converted shaders render correctly** on Adreno via Vulkan. Confirmed screens:
+  - the privacy notice and the rest of the first-run setup;
+  - the title screen;
+  - the **3D main menu** (lit desk scene with shadows);
+  - difficulty select;
+  - the in-game HUD.
+- Touch works for menus (Unity's UI module); `adb input` taps and keys drive the game.
+- Steam stub: the game logs "SteamAPI_Init failed" and carries on.
+- Iteration speed: code change → running on the phone in ~3 min.
+- USB is ~4× faster than wireless adb (4.2 GB in 1 min 46 s).
+
+## What did not work (and how it was solved)
+
+| Problem | Cause | Fix |
+| --- | --- | --- |
+| Building cloned HLSLcc/glslang | Blocked by the auto-mode classifier | User approved |
+| `netstandard was not resolved` in IL2CPP | Lives in `unityaot-linux/Facades` | Stage the Facades too |
+| Parameter blobs unparsable | Big shaders split blobs into multiple LZ4 segments | Segment-aware reader |
+| SPIR-V/D3D offset mismatch | D3D packs a scalar after a float array into its last register; std140 can't | Report SPIR-V offsets to the engine |
+| `textureLod` on cube/array shadow maps | GLSL needs `GL_EXT_texture_shadow_lod` | Add the extension when used |
+| "Unable to open archive file" for every bundle | `adb push` creates folders `shell:ext_data_rw 2770`, untraversable by the game | `chmod 777` after pushing (in `deploy.sh`) |
+| Catalog paths | MOUSE stores `{RuntimePath}\StandaloneWindows64\x.bundle` with backslashes | Rewrite in place; root = the external path, which is exactly 56 bytes |
+| "CRC Mismatch" on 4 bundles | Catalog stores CRC32 of the uncompressed stream | Recompute and replace |
+| "Not enough storage space to install required resources" | Unity's zip reader can't see entries that *start* past 2 GiB | Small files first, padding, `data.unity3d` at a fixed offset (207,618,048) |
+| Everything upside down | Public HLSLcc lacks Unity's Vulkan Y flip | `flip_y` in `glslfix.py` (converter v2) |
+| Two engine API calls throwing on Android | Desktop-only APIs | IL patches / Compat redirect |
+| InputSystem: >255 controls | `*/<Button>` and even `<Keyboard>/<Button>` on Android | Narrower bindings |
+| Device "hang" on the first run (black, threads at 100%) | Most likely the Adreno driver compiling the preloaded `SpriteCharacters` pipelines on a cold start; later runs were fine | Not yet investigated further |
+
+## 2026-11-17: post-processing and lighting fixed
+
+Three format gaps in the converter, all found on the device:
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Post-processing black; gameplay world black | The engine matches shader variants by the keyword **names** stored in each program blob (alphabetical). They were written empty, so the first variant of every shader was used for every keyword state | `convert.py` `assemble_shader` writes the names |
+| (latent) multi-target passes | Header word at `code+76` is the fragment colour-output mask (1, 15 for four targets, 0 for none), not a constant 1 | computed from the fragment outputs |
+| Title and levels far too dark | The PC build only ships deferred-lighting variants with `_RENDER_PASS_ENABLED`; on D3D11 they read the G-buffer as textures `_UnityFBInputN`, on Vulkan the engine supplies subpass inputs and looks for texture parameters named `hlslcc_fbinput_N` | `glslfix.fuse` emits `subpassInput hlslcc_fbinput_N` + `subpassLoad` |
+
+Tools added: `tools/probe.sh` + `tools/compat/Probe.cs` (draw the game's own materials into a float target and
+report values; keyword state), `tools/shader-port/debug_overrides.json` (inject GLSL per shader: runtime
+"printf" selected by a uniform or screen band), `tools/shot.sh`, `tools/keys.sh` (key events only while the
+game has focus), `tools/push_bundles.sh`, `work/xref.py` / `work/armdis.py` (find and disassemble engine
+code by string, with symbols). The device is reached over wireless adb (`ADB_SERIAL`, default in the scripts).
+
+Also seen: the first launch after every install hangs in a synchronous bundle load
+(`SingletonAddressablesSpawner.SpawnDatabase` -> `GetAssetBundleBlocking`); a second launch works.
+About 24 FPS in the first level at native 2504x2256 with the GPU at 100%.
+
+## Known open issues
+
+1. **Volumetric lighting and rain are patched off** (`patches.txt`, marked EXPERIMENT/TEMPORARY, together with `applyUIPostProcessToBackbuffer`): their compute shaders are still D3D-only.
+2. **6 ComputeShaders are unconverted**: Rain, TiledDeferredVolumetricLighting, GenerateVolumeTiles, ProceduralSkybox, VrsTexture, a probe-volume debug shader.
+3. `HDRDebugView` (debug only) fails to convert: its pixel shader writes a UAV texture.
+4. "Attempting to draw with missing bindings" appears 2–4 times per run; the shader isn't identified yet.
+5. Wwise components throw NullReferenceExceptions (`AkRoom.SetGeometry`, `AkCommonUserSettings.CopyTo`) against the stubs. Harmless so far.
+6. Calibration and settings preview panes are black (probably render-texture or compute related).
+7. Shader approximations that may show up as visual differences:
+   - inline sampler states are replaced by each texture's own sampler (as Unity does on GLES);
+   - `UnityPerMaterial` layouts can differ per variant, so the SRP batcher may refuse some shaders (costs CPU, rendering stays correct);
+   - stage bits for geometry, hull and domain shaders are guesses (7 programs).
+8. Missing-script warnings (DevConsole, benchmark/test menus): dev-only objects, probably harmless.
+9. Performance not measured yet. Debug unstripped `libil2cpp.so` is 391 MB (246 MB APK).
+
+---
+
+## What to do next
+
+### 1. Compute shaders (unblocks gameplay)
+- Decode the `ComputeShader` serialized format, and find a Unity 6 Vulkan compute reference (Unity's built-in compute shaders, or another Unity game).
+- Extend `convert.py`: HLSLcc compute output → SPIR-V; storage buffers and images (UAVs) in parameters; thread-group sizes.
+- Remove the temporary `Rain.Setup` patch.
+- Verify gameplay lighting, volumetrics and rain on the Fold.
+
+### 2. Gameplay stabilisation
+- Identify the "missing bindings" shader (log shader names in `MouseDiag`, or through a Compat hook).
+- Make the Wwise C# layer inert: patch `AkSoundEngine` / `AkRoom` / `AkInitializer` entry points instead of relying on stubs.
+- Check the cold-start shader compile time; consider clearing `GraphicsSettings.m_PreloadedShaders` (raw byte patch, since UnityPy's type tree for GraphicsSettings is 4 bytes short).
+- Measure FPS and memory. Pick sensible defaults for resolution scale and quality; consider re-enabling `-O2` vs `-Os` and stripping the build.
+
+### 3. Controls
+- On-screen controls for an FPS: move stick, drag-to-look area, fire, aim, jump, interact, weapon switch. Reuse Silksong's `TouchControlsView`/editor, and add mouse-delta emulation for look.
+- Test a Bluetooth controller (DualSense / Xbox) with the Android InputSystem build.
+
+### 4. Audio (optional)
+- Option A: stay silent.
+- Option B: the user supplies Wwise 2024.1.13 Android libraries from Audiokinetic's Launcher. Then rebuild the Wwise C# API for Android and ship the Android SoundBank layout. The Windows banks use Vorbis, Opus and PTADPCM, all supported on Android. MasteringSuite and AkMotion plugins also need checking.
+
+### 5. Launcher and distribution (as in SilksongAndroid)
+- Kotlin launcher: Steam login (JavaSteam) to download depot 2416451, or pick a folder that contains MOUSE.
+- Move the pipeline on-device:
+  - IL2CPP conversion and native compile, as Silksong already does;
+  - shader conversion: port `convert.py` to C# and ship HLSLcc+glslang as an arm64 `.so`, or ship a pre-built shader cache;
+  - data retargeting: `unityfs.py`/`retarget_*.py` → C# bundle-surgery.
+- Folder permissions, catalog root and CRCs handled automatically.
+- No game content in the APK (same legal model as Silksong).
+
+### 6. Nice-to-haves
+- Foldable / dual-screen features, as in Silksong.
+- Steam Cloud saves.
+- Mod support (BepInEx weaving, as in Silksong).
+
+---
+
+## How to rebuild and test
+
+```bash
+# from D:\Games\MouseDroid, Git Bash, phone on USB (serial RFGL7221FCD)
+bash tools/build_game.sh          # code: assemblies → patches → IL2CPP → libil2cpp.so → APK
+bash tools/deploy.sh 50           # data.apk → install → delta push → launch → work/run-N.log, work/shot_s.png
+
+# after changing the shader converter (bump CONVERTER_VERSION in convert.py):
+PY=<venv python>; $PY tools/data-port/retarget_data.py <MOUSE_Data>/data.unity3d work/image/data.unity3d .cache/shadercache
+ONLY_SHADER_BUNDLES=1 $PY tools/data-port/retarget_bundles.py <MOUSE_Data>/StreamingAssets/aa/StandaloneWindows64 work/aa/StandaloneWindows64 .cache/shadercache
+# then push the bundles listed in work/aa/StandaloneWindows64/changed.txt and run deploy.sh
+```
+
+Gotchas:
+- Use `MSYS_NO_PATHCONV=1` for any adb command with a `/sdcard/...` path.
+- The Python tools need a venv with `UnityPy`, `lz4`, `dnfile` and `pillow`.
+- The game folder on the phone is `/sdcard/Android/data/dev.mousedroid/files/` (`data.apk`, `aa/StandaloneWindows64/`).
