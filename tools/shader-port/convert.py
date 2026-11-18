@@ -9,7 +9,7 @@ glslang -> SPIR-V -> SMOL-V, the same road Unity's own Vulkan compile takes.
 Work is content-addressed: a program's cache key is the hash of its stages'
 DXBC-with-RDEF, so the many shaders duplicated across bundles convert once.
 """
-import hashlib, json, os, struct, subprocess, sys, zlib
+import hashlib, json, os, re, struct, subprocess, sys, zlib
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -81,7 +81,9 @@ class Stage:
 #   3: header carries the fragment colour-output mask (was a constant 1)
 #   4: framebuffer inputs (_UnityFBInputN) become Vulkan subpass inputs
 #   5: ... recorded as texture parameters hlslcc_fbinput_N, which is where the engine looks
-CONVERTER_VERSION = 5
+#   6: structured buffers are named (they were written with an empty name and never bound)
+#   7: ... and textures are never renumbered onto a storage buffer's binding
+CONVERTER_VERSION = 7
 
 
 # Debug overrides (debug_overrides.json beside this file), for printf-style shader
@@ -153,12 +155,20 @@ def _combined_samplers(refl):
 
 
 def _storage(refl):
+    """Storage buffers of a module: [(Unity name, set, binding)]."""
     out = []
     for vid, sc, tp in refl['vars']:
-        if sc not in ('StorageBuffer',) and not (sc == 'Uniform' and any(x[0] == 'BufferBlock' for x in refl['dec'].get(refl['types'].get(tp, (0, 0, 0))[2], []))):
+        base = refl['types'].get(tp, (0, 0, 0))[2]
+        if sc not in ('StorageBuffer',) and not (sc == 'Uniform' and any(x[0] == 'BufferBlock' for x in refl['dec'].get(base, []))):
             continue
         d = dict((x[0], x[1:]) for x in refl['dec'].get(vid, []))
-        out.append((refl['names'].get(vid, ''), d.get('DescriptorSet', (0,))[0], d.get('Binding', (0,))[0]))
+        # HLSLcc declares the block without an instance name, so the variable is anonymous and
+        # the buffer's name is the block's. A writable one carries a suffix naming its D3D slot.
+        name = refl['names'].get(vid) or refl['names'].get(base, '')
+        name = re.sub(r'_origX\d+X$', '', name)
+        if name.endswith('_counterBuf'):
+            continue        # an append buffer's counter: bound by the engine at the buffer's binding + 1
+        out.append((name, d.get('DescriptorSet', (0,))[0], d.get('Binding', (0,))[0]))
     return out
 
 

@@ -71,6 +71,15 @@ CP="$(win "$VAR/Classes/classes.jar");$(win "$ANDROID_JAR")"
 cp "$VAR/Libs/arm64-v8a/libmain.so" "$VAR/Libs/arm64-v8a/libunity.so" "$W/lib/arm64-v8a/"
 "$NDK_BIN/llvm-strip.exe" --strip-unneeded -o "$(win "$W/lib/arm64-v8a/libil2cpp.so")" "$(win "$LIBIL2CPP")"
 cp "$STUBS"/*.so "$W/lib/arm64-v8a/"
+# Wwise: the real Android sound engine and the two plug-ins MOUSE's banks name, from the
+# Wwise Unity integration (Audiokinetic Launcher; not redistributable, so not in the repo).
+WWISE=${WWISE_PLUGINS:-"$ROOT/.cache/wwise-unity/Assets/Wwise/API/Runtime/Plugins/Android/arm64-v8a"}
+rm -f "$W/lib/arm64-v8a/libAkUnitySoundEngine.so"
+if [ -f "$WWISE/${WWISE_CONFIG:-Profile}/libAkUnitySoundEngine.so" ]; then
+    cp "$WWISE/${WWISE_CONFIG:-Profile}/libAkUnitySoundEngine.so" "$WWISE/DSP/libMasteringSuite.so" "$WWISE/DSP/libAkMotion.so" "$W/lib/arm64-v8a/"
+else
+    echo "NO-WWISE: no Wwise Android library at $WWISE: the game will have no sound" >&2
+fi
 "$NDK_BIN/clang.exe" --target=aarch64-linux-android29 -shared -fPIC -O2 -fno-omit-frame-pointer     -Wl,-z,max-page-size=16384 -o "$(win "$W/lib/arm64-v8a/libmousediag.so")" "$(win "$HERE/diag/mousediag.c")" -llog
 
 cp "$W/base.apk" "$W/unsigned.apk"

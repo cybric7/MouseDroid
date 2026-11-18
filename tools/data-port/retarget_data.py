@@ -3,7 +3,7 @@
 Per serialized file inside the archive:
   - its metadata's target platform becomes 13 (Android); the engine refuses
     a file stamped for another build target;
-  - every Shader becomes Vulkan-only (tools/shader-port);
+  - every Shader and ComputeShader becomes Vulkan-only (tools/shader-port);
   - BuildSettings.m_GraphicsAPIs becomes [21] (Vulkan).
 Everything else -- scenes' bodies, .resS / .resource streams -- is copied
 block-for-block.
@@ -17,6 +17,7 @@ warnings.filterwarnings('ignore')
 import UnityPy
 from unityfs import Archive, Writer
 from convert import Converter, plan_shader, assemble_shader
+from compute import convert_compute_shader
 from ushader import PLAT_D3D
 
 ANDROID = 13
@@ -60,6 +61,12 @@ def main():
                 tt = obj.read_typetree()
                 if PLAT_D3D in tt['platforms']:
                     todo.append((obj, tt, plan_shader(tt, conv)))
+            elif t == 'ComputeShader':
+                tt = obj.read_typetree()
+                r = convert_compute_shader(tt, os.path.join(cache, '_compute'))
+                if r is not None:
+                    print(f'  compute shader {tt["m_Name"]}: {r[0]} kernels' + (f', FAILED {r[1]}' if r[1] else ''), flush=True)
+                    extra.append((obj, tt))
             elif t == 'BuildSettings':
                 tt = obj.read_typetree()
                 print(f'  BuildSettings in {name}: m_GraphicsAPIs {tt["m_GraphicsAPIs"]} -> [{VULKAN_API}], version {tt["m_Version"]}')

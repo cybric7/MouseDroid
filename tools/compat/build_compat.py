@@ -8,7 +8,8 @@ BCL = os.path.join(U, 'editor', 'Editor', 'Data', 'MonoBleedingEdge', 'lib', 'mo
 ENGINE = os.path.join(U, 'android', 'Variations', 'il2cpp', 'Managed')
 out = os.path.abspath(sys.argv[1])
 refs = [os.path.join(BCL, 'mscorlib.dll'), os.path.join(BCL, 'System.dll'), os.path.join(BCL, 'System.Core.dll'),
-        os.path.join(BCL, 'Facades', 'netstandard.dll'), os.path.join(ENGINE, 'UnityEngine.CoreModule.dll'), os.path.join(ENGINE, 'UnityEngine.ImageConversionModule.dll')]
+        os.path.join(BCL, 'Facades', 'netstandard.dll'), os.path.join(ENGINE, 'UnityEngine.CoreModule.dll'), os.path.join(ENGINE, 'UnityEngine.ImageConversionModule.dll'),
+        os.path.join(ENGINE, 'UnityEngine.AndroidJNIModule.dll')]
 cs = [os.path.join(HERE, f) for f in sorted(os.listdir(HERE)) if f.endswith('.cs')]
 args = ['-target:library', f'-out:{out}', '-optimize+', '-nostdlib+', '-noconfig', '-langversion:9.0', '-deterministic+'] + \
        [f'-reference:{r}' for r in refs] + cs

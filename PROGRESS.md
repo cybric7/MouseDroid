@@ -4,7 +4,7 @@ Android port of **MOUSE: P.I. For Hire** (Steam app 2416450), modelled on
 `D:\Games\SilksongAndroid`. Test device: Galaxy Z Fold (SM-F976B, Snapdragon
 "canoe", 12 GB RAM, Android 17).
 
-_Last updated: 2026-11-17._
+_Last updated: 2026-11-18._
 
 ---
 
@@ -15,8 +15,9 @@ _Last updated: 2026-11-17._
 | Feasibility study | Done |
 | Stage 1: D3D11 → Vulkan shader converter | Done (9,301 / 9,302 programs; 749 / 749 in bundles) |
 | Stage 2: silent boot on the Fold | Done: first-run setup, title screen, 3D main menu, New Game starts |
-| Gameplay rendering | **Working** (2026-11-17): post-processing and deferred lighting correct on the Fold; volumetrics and rain still off (compute shaders) |
-| Audio | Silent by design (Wwise stubbed) |
+| Gameplay rendering | **Working** (2026-11-17): post-processing and deferred lighting correct on the Fold |
+| Compute shaders (volumetric lighting, rain, skybox) | Converted and running (35 kernels); visual result not yet compared with the PC version |
+| Audio | **Wwise runs** (2026-11-18): real Android engine, the PC SoundBanks load, output streams open on the Fold; not yet listened through in gameplay |
 | Touch controls | Menus work by touch; no in-game FPS controls yet |
 | Launcher (Steam login / folder pick) | Not started |
 | On-device build (as Silksong does) | Not started; everything is built on the PC |
@@ -141,13 +142,54 @@ Also seen: the first launch after every install hangs in a synchronous bundle lo
 (`SingletonAddressablesSpawner.SpawnDatabase` -> `GetAssetBundleBlocking`); a second launch works.
 About 24 FPS in the first level at native 2504x2256 with the GPU at 100%.
 
+## 2026-11-17 (later): compute shaders
+
+`tools/shader-port/compute.py` converts ComputeShader objects (D3D11 variant -> Vulkan variant); `retarget_data.py` calls it.
+
+- Format taken from Unity's own data: `Internal-Skinning` in `unity default resources` carries D3D11 and Vulkan variants of the
+  same kernels. The converter's resource tables for all 40 of its kernels are identical to Unity's.
+- Vulkan variant: `targetRenderer` 21; kernel `code` is plain SPIR-V; `$Globals` is `CGlobals`; bind points are
+  `set << 16 | binding` (constant buffers in set 1, everything else set 0); writable buffers carry `0x02000000`, writable
+  textures `0x80000000`; an append buffer's counter sits at binding + 1 and is bound by the engine.
+- HLSLcc needs more reflection than raster shaders: element size of structured buffers, counters, integer image types
+  (`dxbc.declarations` reads them from the bytecode).
+- Found on the way: structured buffers used by ordinary shaders were written without a name and never bound (the
+  "Attempting to draw with missing bindings" warning). Fixed.
+- The rain and volumetric patches are gone from `patches.txt`.
+- State of volumetric lighting: the pass runs without errors, the chain kernel -> blur -> upscale -> composite and the tile
+  binning are verified on the device. In the title scene and the first level its output is zero because every ray sample
+  is in the main light's shadow (indoors), and volumetrics for additional lights are disabled by the game's quality setting.
+  Whether that matches the PC picture is not verified. Rain is untested (no rainy scene reached yet).
+- Run-time switches: `tools/urp.sh "info"`, `"vol=0"`, `"scale=0.7"`, `"<asset property>=<value>"`.
+
+## 2026-11-18: sound (Wwise)
+
+The game now drives Audiokinetic's own Android runtime with the unmodified Windows SoundBanks.
+
+- **Runtime**: `libAkUnitySoundEngine.so` (Profile), `libMasteringSuite.so`, `libAkMotion.so` from the Wwise Unity
+  integration 2024.1.13, installed with the Audiokinetic Launcher (free account) into the placeholder project
+  `.cache/wwise-unity` (SDK at `C:\Audiokinetic\Wwise2024.1.13.9056`). Not redistributable, so not in the repo;
+  `build_apk.sh` copies them (`WWISE_PLUGINS`, `WWISE_CONFIG=Release|Profile`). The stub library is gone.
+- **Entry points**: the game's `AK.Wwise.Unity.API.dll` is the Windows build. SWIG numbers overloads per platform
+  (Windows has extra wide-string overloads) and Windows passes UTF-16 strings. `tools/wwise/pinvoke_map.py` aligns the
+  integration's Windows and Android PINVOKE sources; the patcher's `pinvoke` rule renames 29 entry points and
+  narrows 94 string parameters. Nine Windows-only imports (device list, AVX, system audio objects) have no counterpart.
+- **Banks**: loose files in `<ext files>/Audio/GeneratedSoundBanks/Windows/` (1.7 GB, pushed with adb, folders
+  chmod 777). On Android `SetBasePath` means a folder inside the APK, so the map sends it to `AddBasePath`.
+- **Other patches**: activity handed to the engine before `Init` (`tools/compat/Audio.cs`), plug-in path null,
+  OS strings read as UTF-8, the Windows-only `uMaxSystemAudioObjects` setter dropped.
+- **Seen on the Fold**: both plug-ins load, no bank or event errors, two OpenSL output streams (5.1.2 and stereo)
+  run on the title screen and suspend when the app loses focus.
+- Open: listen through gameplay (3D positioning, reverb, music transitions, voice-over); try `WWISE_CONFIG=Release`;
+  the output is opened as 5.1.2 and downmixed by Android.
+
 ## Known open issues
 
-1. **Volumetric lighting and rain are patched off** (`patches.txt`, marked EXPERIMENT/TEMPORARY, together with `applyUIPostProcessToBackbuffer`): their compute shaders are still D3D-only.
+1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.
 2. **6 ComputeShaders are unconverted**: Rain, TiledDeferredVolumetricLighting, GenerateVolumeTiles, ProceduralSkybox, VrsTexture, a probe-volume debug shader.
 3. `HDRDebugView` (debug only) fails to convert: its pixel shader writes a UAV texture.
 4. "Attempting to draw with missing bindings" appears 2–4 times per run; the shader isn't identified yet.
-5. Wwise components throw NullReferenceExceptions (`AkRoom.SetGeometry`, `AkCommonUserSettings.CopyTo`) against the stubs. Harmless so far.
+5. (fixed 2026-11-18: the real Wwise engine replaced the stubs.)
 6. Calibration and settings preview panes are black (probably render-texture or compute related).
 7. Shader approximations that may show up as visual differences:
    - inline sampler states are replaced by each texture's own sampler (as Unity does on GLES);
@@ -176,7 +218,7 @@ About 24 FPS in the first level at native 2504x2256 with the GPU at 100%.
 - On-screen controls for an FPS: move stick, drag-to-look area, fire, aim, jump, interact, weapon switch. Reuse Silksong's `TouchControlsView`/editor, and add mouse-delta emulation for look.
 - Test a Bluetooth controller (DualSense / Xbox) with the Android InputSystem build.
 
-### 4. Audio (optional)
+### 4. Audio (done 2026-11-18, see above; the options below are history)
 - Option A: stay silent.
 - Option B: the user supplies Wwise 2024.1.13 Android libraries from Audiokinetic's Launcher. Then rebuild the Wwise C# API for Android and ship the Android SoundBank layout. The Windows banks use Vorbis, Opus and PTADPCM, all supported on Android. MasteringSuite and AkMotion plugins also need checking.
 

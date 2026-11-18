@@ -78,7 +78,7 @@ def _combined_type(tex_type, ctors):
     return prefix + TEX_TO_SMP[base]
 
 
-def fuse(sources, bindings):
+def fuse(sources, bindings, keep_bindings=False):
     """Rewrite every stage of one program.
 
     sources: list of GLSL strings, in pipeline order.
@@ -87,6 +87,14 @@ def fuse(sources, bindings):
     textures = {}
     fb_bindings = {}
     out = []
+    # Storage buffers are not `uniform` declarations and keep the bindings HLSLcc gave them;
+    # the textures renumbered below must not land on one of those.
+    taken = {int(b) for src in sources for b in re.findall(r'layout\(set = 0, binding = (\d+)[^)]*\)\s*(?:readonly |coherent )*buffer\b', src)}
+
+    def fresh():
+        used = taken | set(bindings.values())
+        return next(i for i in range(len(used) + 1) if i not in used)
+
     for src in sources:
         decls = list(DECL.finditer(src))
         tex_types = {m['name']: m['type'] for m in decls if 'texture' in m['type'] and not m['type'].startswith('image')}
@@ -124,13 +132,19 @@ def fuse(sources, bindings):
                 return f'layout(input_attachment_index = {fb[name]}, set = 2, binding = {k}) uniform highp subpassInput hlslcc_fbinput_{fb[name]};'
             if set_ != 0:
                 return m.group(0)
-            b = bindings.setdefault(name, len(bindings))
+            # keep_bindings (compute): storage buffers are not `uniform` declarations and keep
+            # HLSLcc's numbers, so everything else must keep them too
+            b = int(m.group(2)) if keep_bindings else bindings[name] if name in bindings else bindings.setdefault(name, fresh())
             if name in combined:
                 return f'layout(set = 0, binding = {b}) uniform {combined[name]} {name}{m["arr"] or ""};'
             q = m['q'] or ''
             return f'layout(set = 0, binding = {b}{m["rest"]}) {q}uniform {m["type"]} {name}{m["arr"] or ""}{m["tail"]}' if m['tail'] == '{' else \
                    f'layout(set = 0, binding = {b}{m["rest"]}) {q}uniform {m["type"]} {name}{m["arr"] or ""};'
         src = DECL.sub(redecl, src)
+        # A write-only image: HLSLcc can only guess a format from the HLSL type (float4 ->
+        # rgba32f), and in Vulkan a declared format that differs from the image's own is
+        # undefined behaviour. Without a format the write uses whatever the image has.
+        src = re.sub(r'^(writeonly layout\(set = \d+, binding = \d+), \w+\)', lambda m: m.group(1) + ')', src, flags=re.M)
         src = re.sub(r'\b(?:mediump|lowp)\s+', '', src)
         # Explicit-LOD compare on cube/array shadow maps is ordinary SPIR-V
         # (OpImageSampleDrefExplicitLod); GLSL just wants the extension named.

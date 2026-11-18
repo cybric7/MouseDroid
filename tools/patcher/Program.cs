@@ -3,12 +3,23 @@
 // Rules live in patches.txt, one per line, whitespace separated:
 //
 //   <assembly> <Namespace.Type> <method> <action>
-//       action: void | int:<n> | bool:true|false     -- the whole body becomes `return ...;`
+//       action: void | int:<n> | bool:true|false | str:<text>   -- the whole body becomes `return ...;`
+//
+//       action: null                                 -- `return null;`
+//       action: forward:<method>                     -- the body calls a static method of the same
+//                                                       type with the same parameters
+//       action: prepend:<assembly>|<Type::method>    -- the body is kept; it first calls a static
+//                                                       void method of our own assembly
 //
 //   <assembly> <Namespace.Type> <method> binding <old> <new>[,<extra>...]
 //       the AddBinding("<old>") statement in the method binds <new> instead, and is
 //       cloned once per <extra> path (used to split a catch-all binding that
 //       resolves to more controls than InputSystem can hold).
+//
+//   * pinvoke <assembly> <map file>
+//       [DllImport] entry points of the assembly are renamed by the map (lines
+//       `<old> <new>`, `-` = keep), and wide-string parameters of every mapped
+//       import become narrow strings (see tools/wwise/pinvoke_map.py).
 //
 //   * redirect <Type::method> <assembly> <Type::method>
 //       every call to the first method, in every assembly, calls the second
@@ -73,18 +84,60 @@ foreach (var r in rules.Where(r => r[0] != "*"))
         }
         Console.WriteLine($"  + {m.FullName}: \"{r[4]}\" -> {string.Join(" + ", paths)}");
     }
+    else if (act.StartsWith("prepend:"))
+    {
+        var p = act[8..].Split('|');
+        var to = Load(p[0]).MainModule.GetType(p[1].Split("::")[0])?.Methods.FirstOrDefault(x => x.Name == p[1].Split("::")[1]);
+        if (to == null) { Console.Error.WriteLine($"  x prepend target {p[1]} not found"); failed++; continue; }
+        il.InsertBefore(m.Body.Instructions[0], il.Create(OpCodes.Call, asm.MainModule.ImportReference(to)));
+        Console.WriteLine($"  + {m.FullName}: first calls {p[1]}");
+    }
+    else if (act.StartsWith("forward:"))
+    {
+        var to = type!.Methods.FirstOrDefault(x => x.Name == act[8..] && x.IsStatic && x.Parameters.Count == m.Parameters.Count);
+        if (to == null || !m.IsStatic) { Console.Error.WriteLine($"  x forward target {act[8..]} not found"); failed++; continue; }
+        m.Body.Instructions.Clear(); m.Body.ExceptionHandlers.Clear(); m.Body.Variables.Clear();
+        foreach (var prm in m.Parameters) il.Append(il.Create(OpCodes.Ldarg, prm));
+        il.Append(il.Create(OpCodes.Call, to)); il.Append(il.Create(OpCodes.Ret));
+        Console.WriteLine($"  + {m.FullName} -> {to.Name}");
+    }
     else
     {
         m.Body.Instructions.Clear(); m.Body.ExceptionHandlers.Clear(); m.Body.Variables.Clear();
         if (act == "void") { }
+        else if (act == "null") il.Append(il.Create(OpCodes.Ldnull));
         else if (act.StartsWith("int:")) il.Append(il.Create(OpCodes.Ldc_I4, int.Parse(act[4..])));
         else if (act == "bool:true") il.Append(il.Create(OpCodes.Ldc_I4_1));
         else if (act == "bool:false") il.Append(il.Create(OpCodes.Ldc_I4_0));
+        else if (act.StartsWith("str:")) il.Append(il.Create(OpCodes.Ldstr, act[4..]));
         else { Console.Error.WriteLine($"  x unknown action {act}"); failed++; continue; }
         il.Append(il.Create(OpCodes.Ret));
         Console.WriteLine($"  + {m.FullName} -> {act}");
     }
     dirty.Add(r[0]);
+}
+
+// ── P/Invoke entry points ──────────────────────────────────────────────────
+foreach (var r in rules.Where(r => r[0] == "*" && r[1] == "pinvoke"))
+{
+    var mapFile = Path.IsPathRooted(r[3]) ? r[3] : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!, r[3]);
+    if (!File.Exists(mapFile)) { Console.Error.WriteLine($"  x pinvoke map {mapFile} not found"); failed++; continue; }
+    var map = File.ReadAllLines(mapFile).Select(l => l.Split(' ')).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1]);
+    var asm = Load(r[2]);
+    int renamed = 0, narrowed = 0, kept = 0;
+    foreach (var t in asm.MainModule.GetTypes())
+        foreach (var m in t.Methods.Where(m => m.HasPInvokeInfo))
+        {
+            var entry = string.IsNullOrEmpty(m.PInvokeInfo.EntryPoint) ? m.Name : m.PInvokeInfo.EntryPoint;
+            if (!map.TryGetValue(entry, out var to) || to == "-") { kept++; continue; }
+            if (to != entry) { m.PInvokeInfo.EntryPoint = to; renamed++; }
+            foreach (var prm in m.Parameters)
+                if (prm.MarshalInfo != null && prm.MarshalInfo.NativeType == NativeType.LPWStr)
+                { prm.MarshalInfo = new MarshalInfo(NativeType.LPStr); narrowed++; }
+        }
+    if (renamed == 0) { Console.Error.WriteLine($"  x pinvoke {r[2]}: nothing renamed"); failed++; continue; }
+    dirty.Add(r[2]);
+    Console.WriteLine($"  + {r[2]}: {renamed} entry points renamed, {narrowed} wide-string parameters narrowed, {kept} left alone");
 }
 
 // ── redirects, across every assembly ───────────────────────────────────────

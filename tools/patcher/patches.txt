@@ -10,14 +10,20 @@ ModificationDetection.dll   ModificationDetection.DllValidateOnLoad      Validat
 Mouse.dll                   InputManager                                 Awake                                      binding */<Button> <Gamepad>/<Button>,<Keyboard>/anyKey,<Mouse>/<Button>
 # Screen.mainWindowDisplayInfo throws outside desktop standalone; answer with the phone's screen.
 *  redirect  UnityEngine.Screen::get_mainWindowDisplayInfo  MouseDroid.Compat.dll  MouseDroid.Compat::MainWindowDisplayInfo
-# TEMPORARY: rain runs on a compute shader, and compute shaders are not converted yet; its
-# Setup throws inside the main render pass and the whole camera goes black. Rain off until
-# tools/shader-port handles ComputeShader.
-Unity.RenderPipelines.Universal.Runtime.dll  UnityEngine.Rendering.Universal.Internal.Rain  Setup  bool:false
-# EXPERIMENT: volumetric lighting runs on compute shaders not yet converted. Off, to see
-# whether the black gameplay view comes from it. Remove once ComputeShader conversion lands.
-Unity.RenderPipelines.Universal.Runtime.dll  UnityEngine.Rendering.Universal.Internal.VolumetricLightingPass           Render  void
-Unity.RenderPipelines.Universal.Runtime.dll  UnityEngine.Rendering.Universal.Internal.VolumetricLightingCompositePass  Render  void
 # EXPERIMENT: MOUSE composites post-processed scene + offscreen UI into the backbuffer; off,
 # to test whether that composite is what leaves only the UI on a black screen.
 Unity.RenderPipelines.Universal.Runtime.dll  UnityEngine.Rendering.Universal.UniversalRenderingData  get_applyUIPostProcessToBackbuffer  bool:false
+
+# ── Wwise: the game's integration was compiled for Windows; make it drive the Android library ──
+# Overload numbering and string width differ per platform (map from tools/wwise/pinvoke_map.py).
+*  pinvoke  AK.Wwise.Unity.API.dll  ../../work/ak_pinvoke_map.txt
+# The Android library needs the activity before Init.
+AK.Wwise.Unity.API.dll      AkUnitySoundEngineInitialization             InitializeSoundEngine                      prepend:MouseDroid.Compat.dll|MouseDroid.Audio::PreInit
+# The Windows SoundBanks, loose files beside the game data (StreamingAssets is inside data.apk).
+AK.Wwise.Unity.API.dll      AkBasePathGetter                             GetPlatformBasePath                        str:/storage/emulated/0/Android/data/dev.mousedroid/files/Audio/GeneratedSoundBanks/Windows/
+# Plug-ins (MasteringSuite, AkMotion) load by name from the APK's lib folder.
+AK.Wwise.Unity.API.dll      AkCommonUserSettings                         GetPluginPath                              null
+# OS strings are UTF-16 on Windows, UTF-8 here.
+AK.Wwise.Unity.API.dll      AkUnitySoundEngine                           StringFromIntPtrOSString                   forward:StringFromIntPtrString
+# Sets uMaxSystemAudioObjects, a Windows-only field.
+AK.Wwise.Unity.API.dll      AkWindowsSettings/PlatformAdvancedSettings   CopyTo                                     void

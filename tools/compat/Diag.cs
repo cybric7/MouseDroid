@@ -38,6 +38,17 @@ namespace MouseDroid
         {
             if (Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + 1f;
+            var urp = Path.Combine(Application.persistentDataPath, "urp");
+            if (File.Exists(urp))
+            {
+                string answer;
+                try { answer = Urp.Run(File.ReadAllText(urp).Split((char[])null, System.StringSplitOptions.RemoveEmptyEntries)); }
+                catch (System.Exception e) { answer = e.ToString(); }
+                finally { File.Delete(urp); }
+                Directory.CreateDirectory(_outDir);
+                File.WriteAllText(Path.Combine(_outDir, "urp.txt"), answer);
+                Debug.LogWarning("[MouseDroid] urp: " + answer);
+            }
             var probe = Path.Combine(Application.persistentDataPath, "probe");
             if (File.Exists(probe))
             {

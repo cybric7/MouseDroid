@@ -21,6 +21,9 @@ done
 cp "$W/packages/"*.dll "$W/asm/"
 
 step "patching game code"
+"$PY" "$ROOT/tools/compat/build_compat.py" "$W/packages/MouseDroid.Compat.dll" && cp "$W/packages/MouseDroid.Compat.dll" "$W/asm/"
+"$PY" "$ROOT/tools/wwise/pinvoke_map.py" "$ROOT/.cache/wwise-unity/Assets/Wwise/API/Runtime/Generated" "$W/ak_pinvoke_map.txt" | head -1
+"$PY" "$ROOT/tools/stubs/gen_stubs.py" "$GAME/Managed" "$W/stubs" | tail -1
 "$DOTNET_ROOT/dotnet.exe" "$ROOT/tools/patcher/bin/MousePatcher.dll" "$W/asm" "$ROOT/tools/patcher/patches.txt"
 
 step "IL2CPP"

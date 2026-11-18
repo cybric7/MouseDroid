@@ -7,8 +7,8 @@ Application.Quit(). So every native library the game imports gets an arm64
 integer, pointer, bool and float returns all read as 0. A handful of entry
 points return something else because zero would mean the wrong thing.
 
-Wwise (AkUnitySoundEngine) stubbed this way initialises to "not implemented",
-which the integration treats as no sound engine: the game runs silent.
+Wwise (AkUnitySoundEngine) is not stubbed: build_apk.sh ships the real Android
+library from the Wwise Unity integration.
 
 usage: gen_stubs.py <Managed dir> <out dir>
 """
@@ -21,7 +21,7 @@ CLANG = os.path.join(NDK, 'toolchains', 'llvm', 'prebuilt', 'windows-x86_64', 'b
 # Libraries to stub, by the name the game imports. The rest of the list
 # (kernel32, advapi32, libc, ...) belongs to the class library and is either
 # real on Android or never reached there.
-STUB = {'AkUnitySoundEngine', 'steam_api64', 'sdkencryptedappticket64', 'DLSSUnityPlugin', 'GameBarBridge',
+STUB = {'steam_api64', 'sdkencryptedappticket64', 'DLSSUnityPlugin', 'GameBarBridge',
         'HardDriveInfoUtility', 'dx-adapter-utility', 'sentry', 'xinput1_3.dll', 'xinput1_4.dll',
         'xinput9_1_0.dll', 'XGameRuntime.Thunks', 'Microsoft.Xbox.Services.GDK.C.Thunks', 'libHttpClient.GDK'}
 

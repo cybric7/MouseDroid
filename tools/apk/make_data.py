@@ -21,7 +21,7 @@ ORIG_BUNDLES = os.path.join(GAME, 'StreamingAssets', 'aa', 'StandaloneWindows64'
 NEW_BUNDLES = os.path.join(WORK, 'aa', 'StandaloneWindows64')
 CRC_CACHE = os.path.join(WORK, 'bundle_crcs.json')
 TOKEN = b'{UnityEngine.AddressableAssets.Addressables.RuntimePath}'
-SKIP_STREAMING = {'Audio'}          # Wwise banks: no sound engine on this port yet
+SKIP_STREAMING = {'Audio'}          # Wwise banks are loose files in <ext files>/Audio (Wwise reads them itself)
 OUR_ASSEMBLIES = ['MouseDroid.Compat.dll']
 # loadTypes: 0 AfterSceneLoad, 1 BeforeSceneLoad, 2 AfterAssembliesLoaded
 OUR_ENTRY_POINTS = [
