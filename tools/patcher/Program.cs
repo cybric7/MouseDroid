@@ -10,6 +10,12 @@
 //                                                       type with the same parameters
 //       action: prepend:<assembly>|<Type::method>    -- the body is kept; it first calls a static
 //                                                       void method of our own assembly
+//       action: call:<assembly>|<Type::method>|<arg>,<arg>...
+//                                                    -- the body becomes a call to a static method of
+//                                                       our own assembly, returning what it returns.
+//                                                       <arg> is `this`, `argN` (N from 1), or either
+//                                                       followed by .field / .Property steps, e.g.
+//                                                       this._dependencies.ZoomSenstivityMultiplier
 //
 //   <assembly> <Namespace.Type> <method> binding <old> <new>[,<extra>...]
 //       the AddBinding("<old>") statement in the method binds <new> instead, and is
@@ -91,6 +97,41 @@ foreach (var r in rules.Where(r => r[0] != "*"))
         if (to == null) { Console.Error.WriteLine($"  x prepend target {p[1]} not found"); failed++; continue; }
         il.InsertBefore(m.Body.Instructions[0], il.Create(OpCodes.Call, asm.MainModule.ImportReference(to)));
         Console.WriteLine($"  + {m.FullName}: first calls {p[1]}");
+    }
+    else if (act.StartsWith("call:"))
+    {
+        var p = act[5..].Split('|');
+        var to = Load(p[0]).MainModule.GetType(p[1].Split("::")[0])?.Methods.FirstOrDefault(x => x.Name == p[1].Split("::")[1]);
+        if (to == null) { Console.Error.WriteLine($"  x call target {p[1]} not found"); failed++; continue; }
+        var code = new List<Instruction>();
+        string? bad = null; int nargs = 0;
+        foreach (var spec in p.Length > 2 ? p[2].Split(',') : Array.Empty<string>())
+        {
+            nargs++;
+            var steps = spec.Split('.');
+            TypeReference? cur;
+            if (steps[0] == "this" && !m.IsStatic) { code.Add(il.Create(OpCodes.Ldarg_0)); cur = type; }
+            else if (steps[0].StartsWith("arg") && int.TryParse(steps[0][3..], out var n) && n >= 1 && n <= m.Parameters.Count)
+            { code.Add(il.Create(OpCodes.Ldarg, m.Parameters[n - 1])); cur = m.Parameters[n - 1].ParameterType; }
+            else { bad = spec; break; }
+            foreach (var step in steps.Skip(1))
+            {
+                var td = cur?.Resolve();
+                var fd = td?.Fields.FirstOrDefault(x => x.Name == step);
+                var gd = td?.Properties.FirstOrDefault(x => x.Name == step)?.GetMethod;
+                if (fd != null) { code.Add(il.Create(OpCodes.Ldfld, asm.MainModule.ImportReference(fd))); cur = fd.FieldType; }
+                else if (gd != null) { code.Add(il.Create(OpCodes.Callvirt, asm.MainModule.ImportReference(gd))); cur = gd.ReturnType; }
+                else { bad = spec; break; }
+            }
+            if (bad != null) break;
+        }
+        if (bad != null) { Console.Error.WriteLine($"  x {m.FullName}: cannot load argument {bad}"); failed++; continue; }
+        if (nargs != to.Parameters.Count || to.ReturnType.FullName != m.ReturnType.FullName)
+        { Console.Error.WriteLine($"  x {m.FullName}: {p[1]} does not take {nargs} argument(s) and return {m.ReturnType.Name}"); failed++; continue; }
+        m.Body.Instructions.Clear(); m.Body.ExceptionHandlers.Clear(); m.Body.Variables.Clear();
+        foreach (var c in code) il.Append(c);
+        il.Append(il.Create(OpCodes.Call, asm.MainModule.ImportReference(to))); il.Append(il.Create(OpCodes.Ret));
+        Console.WriteLine($"  + {m.FullName} -> {p[1]}({(p.Length > 2 ? p[2] : "")})");
     }
     else if (act.StartsWith("forward:"))
     {

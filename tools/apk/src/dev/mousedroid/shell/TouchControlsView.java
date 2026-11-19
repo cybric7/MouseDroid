@@ -1,0 +1,675 @@
+package dev.mousedroid.shell;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.util.SparseArray;
+import android.view.MotionEvent;
+import android.view.View;
+
+import java.util.ArrayList;
+import java.util.List;
+
+// The on-screen controls: drawn over the game and turned into a gamepad.
+// Ported from SilksongAndroid's TouchControlsView; what is new is everything a
+// first-person shooter needs.
+//
+//   - Buttons and sticks set the state of a virtual gamepad (PadState). The
+//     move stick is analog.
+//   - While the game is being played (it has the cursor locked), a finger on
+//     empty screen turns the view, and so does a finger that went down on a
+//     button and then slides -- firing and aiming with the same thumb.
+//   - In menus the game's own touch handling is what the player wants, so a
+//     touch on empty screen is not taken (the view returns false and the game
+//     gets it), and only the few buttons a menu has a use for are shown.
+//
+// The same view is the editor. In edit mode nothing is pressed: a touch picks
+// a control up and moves it, a second finger pinches it bigger or smaller.
+final class TouchControlsView extends View
+{
+    interface KeySink { void onKey(int keyCode, boolean down); }
+    interface SelectionListener { void onSelectionChanged(ControlsLayout.Control selected); }
+
+    private ControlsLayout layout;
+    private KeySink sink;
+    private SelectionListener selectionListener;
+    private boolean editing;
+    private boolean gameplay;
+    private final float density;
+
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint guide = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+    private final RectF rect = new RectF();
+
+    // -- play state ----------------------------------------------------------
+
+    private static final class Stick
+    {
+        float cx, cy;            // where the stick's base is now
+        float dx, dy;            // knob offset, as a fraction of the radius
+        boolean[] held = new boolean[4];
+        int pointer = -1;
+    }
+
+    /** A finger that turns the view: where it was, and whether it has started to. */
+    private static final class Look
+    {
+        float x, y, startX, startY;
+        boolean live;
+    }
+
+    private final SparseArray<ControlsLayout.Control> owner = new SparseArray<>();
+    private final SparseArray<Look> looks = new SparseArray<>();
+    private final List<ControlsLayout.Control> pressed = new ArrayList<>();
+    private final java.util.IdentityHashMap<ControlsLayout.Control, Stick> sticks =
+        new java.util.IdentityHashMap<>();
+
+    // The game says whether it is being played or showing a menu; asked a few
+    // times a second, which is as fast as a menu opens.
+    private final Runnable modePoll = new Runnable()
+    {
+        @Override public void run()
+        {
+            boolean now = PadState.gameplay();
+            if (now != gameplay)
+            {
+                gameplay = now;
+                if (!editing) releaseAll();
+                invalidate();
+            }
+            postDelayed(this, 100);
+        }
+    };
+
+    // -- edit state ----------------------------------------------------------
+
+    private ControlsLayout.Control selected;
+    private int dragPointer = -1;
+    private float grabX, grabY;
+    private float pinchStart, pinchScale;
+
+    TouchControlsView(Context context)
+    {
+        super(context);
+        density = context.getResources().getDisplayMetrics().density;
+        text.setColor(0xFFFFFFFF);
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setFakeBoldText(true);
+        text.setShadowLayer(2f * density, 0f, 0f, 0xC0000000);
+        guide.setStyle(Paint.Style.STROKE);
+        guide.setColor(0x88FFFFFF);
+        guide.setStrokeWidth(2f * density);
+        guide.setPathEffect(new android.graphics.DashPathEffect(new float[] { 12f * density, 8f * density }, 0));
+        setWillNotDraw(false);
+    }
+
+    void setLayout(ControlsLayout layout)
+    {
+        releaseAll();
+        this.layout = layout;
+        sticks.clear();
+        selected = null;
+        if (selectionListener != null) selectionListener.onSelectionChanged(null);
+        applyLook();
+        invalidate();
+    }
+
+    /** Tells the game how far the view turns per pixel of finger travel. */
+    void applyLook()
+    {
+        if (layout != null) PadState.sensitivity(layout.look / density);
+    }
+
+    ControlsLayout getLayout() { return layout; }
+    void setKeySink(KeySink sink) { this.sink = sink; }
+    void setSelectionListener(SelectionListener l) { selectionListener = l; }
+    void setEditing(boolean editing) { releaseAll(); this.editing = editing; invalidate(); }
+    ControlsLayout.Control getSelected() { return selected; }
+
+    /** Lets go of everything this view is holding down. */
+    void releaseAll()
+    {
+        for (ControlsLayout.Control c : new ArrayList<>(pressed)) release(c);
+        for (ControlsLayout.Control c : new ArrayList<>(sticks.keySet())) endStick(c);
+        owner.clear();
+        looks.clear();
+        pressed.clear();
+        PadState.releaseAll();
+        invalidate();
+    }
+
+    @Override protected void onAttachedToWindow()
+    {
+        super.onAttachedToWindow();
+        removeCallbacks(modePoll);
+        post(modePoll);
+    }
+
+    @Override protected void onDetachedFromWindow()
+    {
+        removeCallbacks(modePoll);
+        releaseAll();
+        super.onDetachedFromWindow();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasWindowFocus)
+    {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (!hasWindowFocus) releaseAll();
+    }
+
+    // -- geometry ------------------------------------------------------------
+
+    private boolean shown(ControlsLayout.Control c)
+    {
+        if (editing) return true;
+        if (c.hidden) return false;
+        return gameplay || c.showsInMenu();
+    }
+
+    private float height(ControlsLayout.Control c)
+    {
+        return (c.isJoystick() ? ControlsLayout.JOYSTICK_DP : ControlsLayout.BUTTON_DP) * c.scale * density;
+    }
+
+    private float width(ControlsLayout.Control c)
+    {
+        return c.isJoystick() ? height(c) : height(c) * c.aspect;
+    }
+
+    private float cx(ControlsLayout.Control c) { return c.x * getWidth(); }
+    private float cy(ControlsLayout.Control c) { return c.y * getHeight(); }
+
+    private void bounds(ControlsLayout.Control c, float x, float y, RectF out)
+    {
+        float w = width(c) / 2f, h = height(c) / 2f;
+        out.set(x - w, y - h, x + w, y + h);
+    }
+
+    /** The control under a point: buttons first, then a stick's own circle, then its floating zone. */
+    private ControlsLayout.Control hit(float x, float y, boolean includeZones)
+    {
+        if (layout == null) return null;
+        List<ControlsLayout.Control> list = layout.controls;
+        for (int i = list.size() - 1; i >= 0; i--)
+        {
+            ControlsLayout.Control c = list.get(i);
+            if (!shown(c) || c.isJoystick()) continue;
+            bounds(c, cx(c), cy(c), rect);
+            float slop = 6f * density;
+            rect.inset(-slop, -slop);
+            if (rect.contains(x, y)) return c;
+        }
+        for (int i = list.size() - 1; i >= 0; i--)
+        {
+            ControlsLayout.Control c = list.get(i);
+            if (!shown(c) || !c.isJoystick()) continue;
+            float r = width(c) / 2f;
+            float ddx = x - cx(c), ddy = y - cy(c);
+            if (ddx * ddx + ddy * ddy <= r * r * 1.1f) return c;
+        }
+        if (!includeZones) return null;
+        for (int i = list.size() - 1; i >= 0; i--)
+        {
+            ControlsLayout.Control c = list.get(i);
+            if (!shown(c) || !c.isJoystick() || !c.dynamic) continue;
+            if (sticks.containsKey(c) && sticks.get(c).pointer >= 0) continue;   // one thumb per stick
+            zone(c, rect);
+            if (rect.contains(x, y)) return c;
+        }
+        return null;
+    }
+
+    /** A floating stick's catchment: its range around where it sits, kept on screen. */
+    private void zone(ControlsLayout.Control c, RectF out)
+    {
+        float w = Math.max(c.dynamicW * getWidth(), width(c));
+        float h = Math.max(c.dynamicH * getHeight(), height(c));
+        float x = cx(c), y = cy(c);
+        out.set(x - w / 2f, y - h / 2f, x + w / 2f, y + h / 2f);
+        if (out.left < 0) out.offset(-out.left, 0);
+        if (out.right > getWidth()) out.offset(getWidth() - out.right, 0);
+        if (out.top < 0) out.offset(0, -out.top);
+        if (out.bottom > getHeight()) out.offset(0, getHeight() - out.bottom);
+    }
+
+    // -- input ---------------------------------------------------------------
+
+    @Override public boolean onTouchEvent(MotionEvent e)
+    {
+        if (layout == null) return false;
+        return editing ? onEditTouch(e) : onPlayTouch(e);
+    }
+
+    private boolean onPlayTouch(MotionEvent e)
+    {
+        int action = e.getActionMasked();
+        int index = e.getActionIndex();
+        switch (action)
+        {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+            {
+                int id = e.getPointerId(index);
+                float x = e.getX(index), y = e.getY(index);
+                ControlsLayout.Control c = hit(x, y, gameplay);
+                if (c == null)
+                {
+                    if (gameplay)
+                    {
+                        startLook(id, x, y, true);
+                        return true;
+                    }
+                    // A menu: let the game have the touch. (A later finger of a
+                    // gesture this view already owns cannot be handed over.)
+                    return action != MotionEvent.ACTION_DOWN;
+                }
+                if (c.isJoystick()) startStick(c, id, x, y);
+                else
+                {
+                    press(c);
+                    // The thumb that fires also aims, once it starts to slide.
+                    if (gameplay) startLook(id, x, y, false);
+                }
+                owner.put(id, c);
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE:
+                for (int i = 0; i < e.getPointerCount(); i++)
+                {
+                    int id = e.getPointerId(i);
+                    ControlsLayout.Control c = owner.get(id);
+                    if (c != null && c.isJoystick()) moveStick(c, e.getX(i), e.getY(i));
+                    Look look = looks.get(id);
+                    if (look != null) moveLook(look, e.getX(i), e.getY(i));
+                }
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+            {
+                int id = e.getPointerId(index);
+                looks.remove(id);
+                ControlsLayout.Control c = owner.get(id);
+                owner.remove(id);
+                if (c != null)
+                {
+                    if (c.isJoystick()) endStick(c);
+                    else if (!stillHeld(c)) release(c);
+                }
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                releaseAll();
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    private void startLook(int id, float x, float y, boolean live)
+    {
+        Look look = new Look();
+        look.x = look.startX = x;
+        look.y = look.startY = y;
+        look.live = live;
+        looks.put(id, look);
+    }
+
+    private void moveLook(Look look, float x, float y)
+    {
+        if (!look.live)
+        {
+            // On a button: a press is not a swipe until it clearly moves.
+            float sx = x - look.startX, sy = y - look.startY, slop = 10f * density;
+            if (sx * sx + sy * sy < slop * slop) return;
+            look.live = true;
+        }
+        else if (gameplay) PadState.look(x - look.x, y - look.y);
+        look.x = x;
+        look.y = y;
+    }
+
+    private boolean stillHeld(ControlsLayout.Control c)
+    {
+        for (int i = 0; i < owner.size(); i++) if (owner.valueAt(i) == c) return true;
+        return false;
+    }
+
+    private void press(ControlsLayout.Control c)
+    {
+        if (pressed.contains(c)) return;
+        pressed.add(c);
+        if (c.pad >= 0) PadState.button(c.pad, true);
+        else if (c.key != 0 && sink != null) sink.onKey(c.key, true);
+        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+
+    private void release(ControlsLayout.Control c)
+    {
+        if (!pressed.remove(c)) return;
+        if (c.pad >= 0) PadState.button(c.pad, false);
+        else if (c.key != 0 && sink != null) sink.onKey(c.key, false);
+    }
+
+    private Stick stick(ControlsLayout.Control c)
+    {
+        Stick s = sticks.get(c);
+        if (s == null)
+        {
+            s = new Stick();
+            sticks.put(c, s);
+        }
+        return s;
+    }
+
+    private void startStick(ControlsLayout.Control c, int pointer, float x, float y)
+    {
+        Stick s = stick(c);
+        s.pointer = pointer;
+        float r = width(c) / 2f;
+        float ddx = x - cx(c), ddy = y - cy(c);
+        boolean onStick = ddx * ddx + ddy * ddy <= r * r;
+        if (c.dynamic && !onStick)
+        {
+            // Floating: the stick comes to the thumb rather than the other way.
+            s.cx = Math.max(r, Math.min(getWidth() - r, x));
+            s.cy = Math.max(r, Math.min(getHeight() - r, y));
+        }
+        else
+        {
+            s.cx = cx(c);
+            s.cy = cy(c);
+        }
+        moveStick(c, x, y);
+    }
+
+    private void moveStick(ControlsLayout.Control c, float x, float y)
+    {
+        Stick s = stick(c);
+        float r = width(c) / 2f;
+        float ddx = x - s.cx, ddy = y - s.cy;
+        float dist = (float) Math.sqrt(ddx * ddx + ddy * ddy);
+        if (dist > r)
+        {
+            if (c.followFinger)
+            {
+                // Drag the base along behind the thumb, so reversing direction
+                // never needs the thumb to travel back past the old centre.
+                float pull = (dist - r) / dist;
+                s.cx += ddx * pull;
+                s.cy += ddy * pull;
+            }
+            ddx *= r / dist;
+            ddy *= r / dist;
+        }
+        s.dx = ddx / r;
+        s.dy = ddy / r;
+        if (c.stick >= 0)
+        {
+            PadState.stick(c.stick, s.dx, -s.dy);
+            return;
+        }
+        float mag = (float) Math.sqrt(s.dx * s.dx + s.dy * s.dy);
+        boolean live = mag > 0.25f;
+        // 0 up, 1 down, 2 left, 3 right.
+        setDirection(c, s, 0, live && s.dy < -0.4f);
+        setDirection(c, s, 1, live && s.dy > 0.4f);
+        setDirection(c, s, 2, live && s.dx < -0.4f);
+        setDirection(c, s, 3, live && s.dx > 0.4f);
+    }
+
+    private void endStick(ControlsLayout.Control c)
+    {
+        Stick s = stick(c);
+        if (c.stick >= 0) PadState.stick(c.stick, 0f, 0f);
+        for (int i = 0; i < 4; i++) setDirection(c, s, i, false);
+        s.pointer = -1;
+        s.dx = s.dy = 0f;
+    }
+
+    private void setDirection(ControlsLayout.Control c, Stick s, int dir, boolean down)
+    {
+        if (s.held[dir] == down) return;
+        s.held[dir] = down;
+        if (sink != null && dir < c.keys.length && c.keys[dir] != 0) sink.onKey(c.keys[dir], down);
+    }
+
+    private boolean onEditTouch(MotionEvent e)
+    {
+        int action = e.getActionMasked();
+        switch (action)
+        {
+            case MotionEvent.ACTION_DOWN:
+            {
+                float x = e.getX(), y = e.getY();
+                ControlsLayout.Control c = hit(x, y, false);
+                select(c);
+                if (c != null)
+                {
+                    dragPointer = e.getPointerId(0);
+                    grabX = x - cx(c);
+                    grabY = y - cy(c);
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (selected != null && e.getPointerCount() == 2)
+                {
+                    pinchStart = spacing(e);
+                    pinchScale = selected.scale;
+                    dragPointer = -1;
+                }
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (selected == null) return true;
+                if (e.getPointerCount() >= 2 && pinchStart > 0)
+                {
+                    float s = pinchScale * spacing(e) / pinchStart;
+                    selected.scale = ControlsLayout.clamp(s, 0.3f, 4f);
+                    if (selectionListener != null) selectionListener.onSelectionChanged(selected);
+                    invalidate();
+                }
+                else if (dragPointer >= 0)
+                {
+                    int i = e.findPointerIndex(dragPointer);
+                    if (i < 0) return true;
+                    selected.x = ControlsLayout.clamp((e.getX(i) - grabX) / getWidth(), 0f, 1f);
+                    selected.y = ControlsLayout.clamp((e.getY(i) - grabY) / getHeight(), 0f, 1f);
+                    invalidate();
+                }
+                return true;
+            case MotionEvent.ACTION_POINTER_UP:
+                if (e.getPointerCount() <= 2) pinchStart = 0;
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                dragPointer = -1;
+                pinchStart = 0;
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    private static float spacing(MotionEvent e)
+    {
+        float x = e.getX(0) - e.getX(1), y = e.getY(0) - e.getY(1);
+        return (float) Math.sqrt(x * x + y * y);
+    }
+
+    void select(ControlsLayout.Control c)
+    {
+        selected = c;
+        if (selectionListener != null) selectionListener.onSelectionChanged(c);
+        invalidate();
+    }
+
+    // -- drawing -------------------------------------------------------------
+
+    @Override protected void onDraw(Canvas canvas)
+    {
+        if (layout == null) return;
+        if (editing) canvas.drawColor(0x66000000);
+        for (ControlsLayout.Control c : layout.controls)
+        {
+            if (!shown(c)) continue;
+            float a = layout.opacity * (c.hidden ? 0.3f : 1f);
+            if (c.isJoystick()) drawStick(canvas, c, a);
+            else drawButton(canvas, c, a);
+            if (editing && c == selected)
+            {
+                bounds(c, cx(c), cy(c), rect);
+                rect.inset(-6f * density, -6f * density);
+                stroke.setColor(0xFFE0B04A);
+                stroke.setStrokeWidth(3f * density);
+                stroke.setStyle(Paint.Style.STROKE);
+                canvas.drawRect(rect, stroke);
+                if (c.isJoystick() && c.dynamic)
+                {
+                    zone(c, rect);
+                    canvas.drawRect(rect, guide);
+                }
+            }
+        }
+    }
+
+    private void drawButton(Canvas canvas, ControlsLayout.Control c, float alpha)
+    {
+        boolean down = pressed.contains(c);
+        float x = cx(c), y = cy(c);
+        bounds(c, x, y, rect);
+        if (down) rect.inset(rect.width() * 0.03f, rect.height() * 0.03f);
+        int a = Math.round(255 * alpha * (down ? c.activeAlpha : c.alpha));
+        // In the editor every button says what it does; in play, what it does now.
+        String label = c.caption(editing || gameplay);
+
+        ControlsLayout.Icon icon = down && c.activeIcon != null ? c.activeIcon : c.icon;
+        if (icon != null)
+        {
+            drawBitmap(canvas, icon, rect, a);
+            if (down)
+            {
+                shape(c, rect);
+                fill.setStyle(Paint.Style.FILL);
+                fill.setColor(c.pressedFill);
+                fill.setAlpha(Math.round(Math.min(255, (c.pressedFill >>> 24)) * alpha));
+                canvas.drawPath(path, fill);
+            }
+            // Its art shows what it used to do; say what it does now.
+            if (c.rebound()) drawBadge(canvas, label, rect, alpha);
+            return;
+        }
+
+        shape(c, rect);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(down ? 0xFFFFFFFF : c.fill);
+        fill.setAlpha(Math.round((down ? 0x70 : (c.fill >>> 24)) * alpha));
+        canvas.drawPath(path, fill);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeWidth(Math.max(1f, c.strokeWidth) * density);
+        stroke.setColor(down ? c.pressedStroke : c.stroke);
+        stroke.setAlpha(Math.round(((down ? c.pressedStroke : c.stroke) >>> 24) * alpha));
+        canvas.drawPath(path, stroke);
+        if (label != null && !label.isEmpty())
+        {
+            text.setTextSize(Math.min(rect.height() * 0.34f,
+                rect.width() * 0.86f / Math.max(1, label.length()) * 1.7f));
+            text.setAlpha(Math.round(235 * alpha));
+            canvas.drawText(label, rect.centerX(), rect.centerY() - (text.descent() + text.ascent()) / 2f, text);
+        }
+    }
+
+    private void drawBadge(Canvas canvas, String label, RectF r, float alpha)
+    {
+        text.setTextSize(Math.max(10f * density, r.height() * 0.2f));
+        float w = text.measureText(label) + 8f * density, h = text.getTextSize() * 1.3f;
+        RectF b = new RectF(r.centerX() - w / 2f, r.bottom - h * 0.6f, r.centerX() + w / 2f, r.bottom + h * 0.4f);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(0xCC000000);
+        fill.setAlpha(Math.round(0xCC * alpha));
+        canvas.drawRoundRect(b, h / 2f, h / 2f, fill);
+        text.setAlpha(Math.round(240 * alpha));
+        canvas.drawText(label, b.centerX(), b.centerY() - (text.descent() + text.ascent()) / 2f, text);
+    }
+
+    private void drawStick(Canvas canvas, ControlsLayout.Control c, float alpha)
+    {
+        Stick s = sticks.get(c);
+        boolean active = s != null && s.pointer >= 0;
+        float x = active ? s.cx : cx(c), y = active ? s.cy : cy(c);
+        float r = width(c) / 2f;
+        rect.set(x - r, y - r, x + r, y + r);
+        int a = Math.round(255 * alpha * (active ? c.activeAlpha : c.alpha));
+
+        ControlsLayout.Icon outer = active && c.activeOuterIcon != null ? c.activeOuterIcon : c.outerIcon;
+        if (outer != null) drawBitmap(canvas, outer, rect, a);
+        else
+        {
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(c.fill);
+            fill.setAlpha(Math.round((c.fill >>> 24) * alpha));
+            canvas.drawCircle(x, y, r, fill);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(Math.max(1f, c.strokeWidth) * density);
+            stroke.setColor(c.stroke);
+            stroke.setAlpha(Math.round((c.stroke >>> 24) * alpha));
+            canvas.drawCircle(x, y, r, stroke);
+        }
+
+        float kx = x + (active ? s.dx * r : 0f), ky = y + (active ? s.dy * r : 0f);
+        ControlsLayout.Icon inner = active && c.activeInnerIcon != null ? c.activeInnerIcon : c.innerIcon;
+        if (inner != null)
+        {
+            float kr = r * inner.scale;
+            rect.set(kx - kr, ky - kr, kx + kr, ky + kr);
+            drawBitmap(canvas, inner, rect, a);
+        }
+        else
+        {
+            float kr = r * 0.42f;
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(active ? 0xFFFFFFFF : c.stickFill);
+            fill.setAlpha(Math.round((active ? 0xA0 : (c.stickFill >>> 24)) * alpha));
+            canvas.drawCircle(kx, ky, kr, fill);
+        }
+    }
+
+    private void drawBitmap(Canvas canvas, ControlsLayout.Icon icon, RectF dst, int alpha)
+    {
+        Bitmap b = icon.bitmap;
+        bitmapPaint.setAlpha(Math.round(alpha * Math.max(0.05f, icon.alpha)));
+        float w = dst.width(), h = dst.height();
+        float bw = b.getWidth(), bh = b.getHeight();
+        float scale = icon.crop ? Math.max(w / bw, h / bh) : Math.min(w / bw, h / bh);
+        float sw = bw * scale, sh = bh * scale;
+        RectF out = new RectF(dst.centerX() - sw / 2f, dst.centerY() - sh / 2f,
+                              dst.centerX() + sw / 2f, dst.centerY() + sh / 2f);
+        canvas.save();
+        if (icon.crop) canvas.clipRect(dst);
+        canvas.drawBitmap(b, null, out, bitmapPaint);
+        canvas.restore();
+    }
+
+    private void shape(ControlsLayout.Control c, RectF r)
+    {
+        path.reset();
+        String shape = c.shape == null ? "circle" : c.shape;
+        if ("circle".equals(shape) && Math.abs(r.width() - r.height()) < 1f)
+            path.addOval(r, Path.Direction.CW);
+        else
+        {
+            float radius = Math.min(r.width(), r.height()) * 0.3f;
+            path.addRoundRect(r, radius, radius, Path.Direction.CW);
+        }
+    }
+}

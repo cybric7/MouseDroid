@@ -20,6 +20,7 @@ namespace MouseDroid
             Object.DontDestroyOnLoad(go);
             go.AddComponent<DiagBehaviour>();
             Debug.Log("[MouseDroid] diag ready: " + Application.persistentDataPath);
+            Pad.Boot();
         }
     }
 
@@ -38,6 +39,7 @@ namespace MouseDroid
         {
             if (Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + 1f;
+            TouchUi.Check();
             var urp = Path.Combine(Application.persistentDataPath, "urp");
             if (File.Exists(urp))
             {

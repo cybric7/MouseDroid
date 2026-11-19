@@ -10,6 +10,15 @@ ModificationDetection.dll   ModificationDetection.DllValidateOnLoad      Validat
 Mouse.dll                   InputManager                                 Awake                                      binding */<Button> <Gamepad>/<Button>,<Keyboard>/anyKey,<Mouse>/<Button>
 # Screen.mainWindowDisplayInfo throws outside desktop standalone; answer with the phone's screen.
 *  redirect  UnityEngine.Screen::get_mainWindowDisplayInfo  MouseDroid.Compat.dll  MouseDroid.Compat::MainWindowDisplayInfo
+# ── On-screen controls (tools/compat/Pad.cs) ──
+# Touch look: ApplyGyro is an empty method the game calls right after it has scaled stick / mouse
+# look into degrees; finger travel is added there, scaled by the game's zoom multiplier.
+Mouse.dll                   Mouse.CharacterMovement.PlayerRotationBehaviour  ApplyGyro                              call:MouseDroid.Compat.dll|MouseDroid.Pad::ApplyLook|arg1,this._dependencies.ZoomSenstivityMultiplier
+# Playing or in a menu? The shell needs to know (see Pad.cs): the cursor is locked while playing,
+# and menus ask for the cursor through these two.
+*  redirect  UnityEngine.Cursor::set_lockState  MouseDroid.Compat.dll  MouseDroid.Pad::SetLockState
+Mouse.dll                   Utilities                                    EnableCursor                               prepend:MouseDroid.Compat.dll|MouseDroid.Pad::MenuCursorOn
+Mouse.dll                   Utilities                                    DisableCursor                              prepend:MouseDroid.Compat.dll|MouseDroid.Pad::MenuCursorOff
 # EXPERIMENT: MOUSE composites post-processed scene + offscreen UI into the backbuffer; off,
 # to test whether that composite is what leaves only the UI on a black screen.
 Unity.RenderPipelines.Universal.Runtime.dll  UnityEngine.Rendering.Universal.UniversalRenderingData  get_applyUIPostProcessToBackbuffer  bool:false

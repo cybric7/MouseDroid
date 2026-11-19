@@ -61,9 +61,9 @@ EOF
     --manifest "$(win "$W/AndroidManifest.xml")" -R "$(win "$W/res.zip")" --auto-add-overlay
 
 CP="$(win "$VAR/Classes/classes.jar");$(win "$ANDROID_JAR")"
-"$JDK/javac.exe" --release 17 -nowarn -cp "$CP" -d "$(win "$W/classes")" \
+"$JDK/javac.exe" --release 17 -nowarn -encoding UTF-8 -cp "$CP" -d "$(win "$W/classes")" \
     "$(win "$AP/Source/com/unity3d/player/UnityPlayerActivity.java")" \
-    "$(win "$HERE/src/dev/mousedroid/shell/MouseActivity.java")"     "$(win "$HERE/src/dev/mousedroid/shell/Diag.java")"
+    $(for f in "$HERE"/src/dev/mousedroid/shell/*.java; do win "$f"; done)
 "$JDK/jar.exe" --create --file "$(win "$W/activity.jar")" -C "$(win "$W/classes")" .
 "$BT/d8.bat" --min-api 29 --lib "$(win "$ANDROID_JAR")" --output "$(win "$W/dex")" \
     "$(win "$W/activity.jar")" "$(win "$VAR/Classes/classes.jar")"

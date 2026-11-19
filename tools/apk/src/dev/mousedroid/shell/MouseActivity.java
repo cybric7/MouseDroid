@@ -2,7 +2,14 @@ package dev.mousedroid.shell;
 
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Log;
+import android.view.InputDevice;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.FrameLayout;
 
 import java.io.File;
 
@@ -19,15 +26,154 @@ import java.io.File;
 // Addressables content is reached through <files>/aa, a link to
 // <external files>/aa, because the catalog's content root is a fixed-length
 // string that only an internal path fits in.
+//
+// Over the player's view sit the on-screen controls (TouchControlsView) and
+// their editor, as in SilksongAndroid's PlayerActivity. A real controller needs
+// nothing from here: the engine reads it itself. Using one puts the on-screen
+// controls away until the screen is touched again.
 public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
 {
     private static final String TAG = "MouseDroid";
+
+    private FrameLayout overlay;
+    private TouchControlsView controls;
+    private InGameControlsEditor editor;
+    private boolean controlsHiddenForPad;
+    // The engine paused by us for the controls editor, not by the lifecycle.
+    private boolean pausedForEdit;
+    private boolean resumed;
 
     @Override protected void onCreate(Bundle savedInstanceState)
     {
         Diag.start(getExternalFilesDir(null));
         stageData();
         super.onCreate(savedInstanceState);
+        // <external files>/controls/off: no on-screen controls at all.
+        if (!new File(ControlsLayout.dir(this), "off").exists()) addControls();
+    }
+
+    private void addControls()
+    {
+        overlay = new FrameLayout(this);
+        // Keep clear of the status bar and the camera cut-out, where a button could not be touched.
+        overlay.setFitsSystemWindows(true);
+        controls = new TouchControlsView(this);
+        controls.setKeySink(this::injectKey);
+        overlay.addView(controls, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        editor = new InGameControlsEditor(this, overlay, controls, new InGameControlsEditor.Host()
+        {
+            @Override public void onEditingChanged(boolean editing)
+            {
+                // Nothing can hurt Jack while the controls are being moved.
+                if (mUnityPlayer == null) return;
+                if (editing && !pausedForEdit)
+                {
+                    pausedForEdit = true;
+                    mUnityPlayer.onPause();
+                }
+                else if (!editing && pausedForEdit)
+                {
+                    pausedForEdit = false;
+                    if (resumed) mUnityPlayer.onResume();
+                }
+            }
+
+            @Override public void reload() { loadControls(); }
+        });
+        // Over the player's view. A touch nothing here takes goes on down to it.
+        addContentView(overlay, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        loadControls();
+    }
+
+    /** The saved layout, re-read. */
+    private void loadControls()
+    {
+        if (controls != null) controls.setLayout(ControlsLayout.load(this));
+    }
+
+    // A button that is a keyboard key rather than a gamepad button.
+    private void injectKey(int keyCode, boolean down)
+    {
+        if (mUnityPlayer == null) return;
+        long now = SystemClock.uptimeMillis();
+        mUnityPlayer.injectEvent(new KeyEvent(now, now, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP,
+            keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+            KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE, InputDevice.SOURCE_KEYBOARD));
+    }
+
+    // A physical controller in use: get the touch controls out of the way
+    // until the screen is touched again.
+    private void noticePad(android.view.InputEvent event)
+    {
+        if (controls == null || controlsHiddenForPad) return;
+        if (editor.isEditing()) return;
+        int source = event.getSource();
+        if ((source & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
+            && (source & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) return;
+        // A stick at rest still reports; only a deliberate push counts.
+        if (event instanceof MotionEvent)
+        {
+            MotionEvent m = (MotionEvent) event;
+            float most = 0f;
+            for (int axis : new int[] { MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z,
+                    MotionEvent.AXIS_RZ, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y,
+                    MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER,
+                    MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS })
+                most = Math.max(most, Math.abs(m.getAxisValue(axis)));
+            if (most < 0.4f) return;
+        }
+        controlsHiddenForPad = true;
+        controls.releaseAll();
+        controls.setVisibility(View.GONE);
+        editor.setButtonVisible(false);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event)
+    {
+        // Back while editing the controls is "Done", not a key for the game.
+        if (editor != null && editor.isEditing() && event.getKeyCode() == KeyEvent.KEYCODE_BACK)
+        {
+            if (event.getAction() == KeyEvent.ACTION_UP) editor.finish(true);
+            return true;
+        }
+        noticePad(event);
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event)
+    {
+        noticePad(event);
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event)
+    {
+        if (controlsHiddenForPad && event.getActionMasked() == MotionEvent.ACTION_DOWN)
+        {
+            controlsHiddenForPad = false;
+            controls.setVisibility(View.VISIBLE);
+            editor.setButtonVisible(true);
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override protected void onResume()
+    {
+        resumed = true;
+        super.onResume();
+    }
+
+    @Override protected void onPause()
+    {
+        // Leaving mid-edit keeps the edits. The editor had the engine paused;
+        // finishing resumes it, so that Unity's own onPause below is the one
+        // pause it sees.
+        if (editor != null) editor.finish(true);
+        resumed = false;
+        if (controls != null) controls.releaseAll();
+        super.onPause();
     }
 
     private void stageData()

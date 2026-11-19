@@ -18,7 +18,8 @@ _Last updated: 2026-11-18._
 | Gameplay rendering | **Working** (2026-11-17): post-processing and deferred lighting correct on the Fold |
 | Compute shaders (volumetric lighting, rain, skybox) | Converted and running (35 kernels); visual result not yet compared with the PC version |
 | Audio | **Wwise runs** (2026-11-18): real Android engine, the PC SoundBanks load, output streams open on the Fold; not yet listened through in gameplay |
-| Touch controls | Menus work by touch; no in-game FPS controls yet |
+| Touch controls | **Working** (2026-11-18): on-screen gamepad with drag-to-look, in-game layout editor, menus tappable |
+| Controllers | Work through the game's own gamepad support (checked with a simulated Xbox pad; no real pad tried yet) |
 | Launcher (Steam login / folder pick) | Not started |
 | On-device build (as Silksong does) | Not started; everything is built on the PC |
 
@@ -183,6 +184,36 @@ The game now drives Audiokinetic's own Android runtime with the unmodified Windo
 - Open: listen through gameplay (3D positioning, reverb, music transitions, voice-over); try `WWISE_CONFIG=Release`;
   the output is opened as 5.1.2 and downmixed by Android.
 
+## 2026-11-18 (later): on-screen controls and controllers
+
+Ported from SilksongAndroid's shell (`TouchControlsView`, `ControlsLayout`, `InGameControlsEditor`), reworked for a shooter.
+
+- **A virtual gamepad, not key presses.** The overlay (`tools/apk/src/.../TouchControlsView.java`) writes buttons and
+  sticks into a block of shared memory (`PadState.java`); `tools/compat/Pad.cs` reads it once a frame and feeds an
+  InputSystem `Gamepad` it adds on first use. The game then uses its own controller bindings, prompts and menus.
+  A tap shorter than a frame is latched so it is never lost.
+- **Look** is not the right stick: finger travel is added in degrees inside `PlayerRotationBehaviour.ApplyGyro` (an
+  empty method; new patcher action `call:`), scaled by the game's zoom multiplier. Any touch on empty screen turns
+  the view, and so does a thumb sliding off a button it is holding (fire and aim with one thumb).
+- **Playing or in a menu** is taken from the cursor: locked (`Cursor.lockState` setter redirected) and not asked for
+  by a menu (`Utilities.EnableCursor` / `DisableCursor` prepended). Locked alone is wrong: in controller mode the
+  game locks the cursor inside menus too. In menus only OK (A), Back (B) and Menu (Start) are shown and other
+  touches go to the game.
+- **Menus are tappable.** The game's UI module had mouse and pen bindings only; `tools/compat/TouchUi.cs` adds the
+  touchscreen ones at run time. This was broken before, not by the overlay.
+- **Editor**: hold the pencil (top centre). Drag to move, pinch or -/+ to resize, Hide/Show, Action (what a button
+  does), + Add (incl. weapon number keys), opacity, look sensitivity, Reset, Cancel/Done. The game is paused while
+  editing and comes back in its pause menu. Saved to `<ext files>/controls/user.json`; an extracted GameHub theme in
+  `controls/theme/` is read if present (untested); an empty file `controls/off` disables the overlay.
+- **Controllers** need nothing from the shell. Using one hides the overlay until the screen is touched. Checked with
+  a simulated Xbox pad (`adb shell uinput`, numeric event codes; the labels are rejected on this Android): B closed
+  the pause menu, the right stick turned the view. Unplugging it shows the game's "Controller disconnected" box,
+  which on-screen Back closes.
+- Not done: rumble (the game sends haptics through Wwise Motion; not checked), gyro aiming, a real controller,
+  per-posture layouts for the folded screen, hiding the status bar (the overlay keeps clear of it instead).
+- Build note: do not export `MSYS_NO_PATHCONV` around `build_game.sh` (it breaks the paths it hands to Python);
+  it is only for adb commands.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.
@@ -214,9 +245,9 @@ The game now drives Audiokinetic's own Android runtime with the unmodified Windo
 - Check the cold-start shader compile time; consider clearing `GraphicsSettings.m_PreloadedShaders` (raw byte patch, since UnityPy's type tree for GraphicsSettings is 4 bytes short).
 - Measure FPS and memory. Pick sensible defaults for resolution scale and quality; consider re-enabling `-O2` vs `-Os` and stripping the build.
 
-### 3. Controls
-- On-screen controls for an FPS: move stick, drag-to-look area, fire, aim, jump, interact, weapon switch. Reuse Silksong's `TouchControlsView`/editor, and add mouse-delta emulation for look.
-- Test a Bluetooth controller (DualSense / Xbox) with the Android InputSystem build.
+### 3. Controls (on-screen controls done 2026-11-18, see above)
+- Play through a level with the default layout and tune it; try the folded (cover) screen.
+- Test a real Bluetooth controller (DualSense / Xbox), including rumble.
 
 ### 4. Audio (done 2026-11-18, see above; the options below are history)
 - Option A: stay silent.
