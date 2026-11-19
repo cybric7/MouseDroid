@@ -1,6 +1,8 @@
 package dev.mousedroid.shell;
 
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -36,6 +38,9 @@ import java.io.File;
 // their editor, as in SilksongAndroid's PlayerActivity. A real controller needs
 // nothing from here: the engine reads it itself. Using one puts the on-screen
 // controls away until the screen is touched again.
+//
+// On a foldable held half open the player's view takes the part of the window
+// above the fold and the controls move below it (TabletopMode).
 public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
 {
     private static final String TAG = "MouseDroid";
@@ -47,6 +52,11 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
     // The engine paused by us for the controls editor, not by the lifecycle.
     private boolean pausedForEdit;
     private boolean resumed;
+    private TabletopMode tabletop;
+    // Half folded upright (see TabletopMode): the orientation the engine asked
+    // for is kept here and given back when the device is opened flat.
+    private boolean upright;
+    private int engineOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
 
     @Override protected void onCreate(Bundle savedInstanceState)
     {
@@ -71,6 +81,42 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
             (v, l, t, r, b, ol, ot, or, ob) -> PadState.view(r - l, b - t));
         // <external files>/controls/off: no on-screen controls at all.
         if (!new File(ControlsLayout.dir(this), "off").exists()) addControls();
+        // The launcher's "Half-folded mode" box; it is another process, so read afresh.
+        if (getSharedPreferences("launcher", MODE_PRIVATE | MODE_MULTI_PROCESS).getBoolean("tabletop", true))
+            addTabletop();
+    }
+
+    private void addTabletop()
+    {
+        View root = findViewById(android.R.id.content);
+        // What shows under the fold, around the controls.
+        root.setBackgroundColor(Color.BLACK);
+        tabletop = new TabletopMode(this, root, mUnityPlayer.getFrameLayout(), new TabletopMode.Host()
+        {
+            @Override public void onTabletopChanged(boolean active) { loadControls(); }
+
+            @Override public void setUprightAllowed(boolean allowed) { setUpright(allowed); }
+        });
+    }
+
+    /**
+     * Unity may set the orientation itself, from native code through this
+     * method. While half folded upright that request is remembered rather
+     * than applied, and applied once the device is flat again.
+     */
+    @Override public void setRequestedOrientation(int requestedOrientation)
+    {
+        engineOrientation = requestedOrientation;
+        if (!upright) super.setRequestedOrientation(requestedOrientation);
+    }
+
+    private void setUpright(boolean allowed)
+    {
+        if (upright == allowed) return;
+        if (allowed) engineOrientation = getRequestedOrientation();
+        upright = allowed;
+        super.setRequestedOrientation(allowed
+            ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR : engineOrientation);
     }
 
     private void addControls()
@@ -145,10 +191,28 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
         if (hasFocus) fullScreen();
     }
 
-    /** The saved layout, re-read. */
+    /** The saved layout for the current posture, re-read. */
     private void loadControls()
     {
-        if (controls != null) controls.setLayout(ControlsLayout.load(this));
+        if (controls == null) return;
+        // Mid-edit (the phone was folded or opened, say): keep what was moved so far.
+        if (editor != null && editor.isEditing() && controls.getLayout() != null)
+            controls.getLayout().save(this);
+        TabletopGeometry geo = tabletop != null ? tabletop.geometry() : null;
+        if (geo == null)
+        {
+            controls.setFold(-1, -1);
+            controls.setLayout(ControlsLayout.load(this));
+            return;
+        }
+        // The controls' own view can be a little smaller than the window (it
+        // keeps clear of the camera cut-out); positions are fractions of it.
+        int[] at = new int[2];
+        controls.getLocationInWindow(at);
+        int h = controls.getHeight();
+        float areaTop = h > 0 ? (geo.areaTop - at[1]) / (float) h : geo.areaTop / (float) geo.windowH;
+        controls.setFold(geo.gameBottom, geo.areaTop);
+        controls.setLayout(ControlsLayout.load(this, ControlsLayout.PROFILE_TABLETOP, areaTop));
     }
 
     // A button that is a keyboard key rather than a gamepad button.
@@ -222,6 +286,7 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
         resumed = true;
         super.onResume();
         fullScreen();
+        if (tabletop != null) tabletop.onResume();
     }
 
     @Override protected void onPause()
@@ -232,7 +297,14 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
         if (editor != null) editor.finish(true);
         resumed = false;
         if (controls != null) controls.releaseAll();
+        if (tabletop != null) tabletop.onPause();
         super.onPause();
+    }
+
+    @Override protected void onDestroy()
+    {
+        if (tabletop != null) tabletop.onDestroy();
+        super.onDestroy();
     }
 
     private void stageData()

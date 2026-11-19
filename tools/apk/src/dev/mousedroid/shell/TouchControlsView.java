@@ -26,6 +26,12 @@ import java.util.List;
 //     touch on empty screen is not taken (the view returns false and the game
 //     gets it), and only the few buttons a menu has a use for are shown.
 //
+// Half folded (TabletopMode) the game is only the part of the window above the
+// fold, and the part below it is the controller: the layout's "tabletop"
+// profile sits there, a floating stick's range stays there, and in a menu a
+// touch there that hits no button goes nowhere (the game's picture is not
+// under it).
+//
 // The same view is the editor. In edit mode nothing is pressed: a touch picks
 // a control up and moves it, a second finger pinches it bigger or smaller.
 final class TouchControlsView extends View
@@ -39,6 +45,10 @@ final class TouchControlsView extends View
     private boolean editing;
     private boolean gameplay;
     private final float density;
+    // Half folded: where the game ends and the area under the fold starts, in
+    // the window's coordinates; -1 when the game has the whole window.
+    private int gameBottomInWindow = -1, areaTopInWindow = -1;
+    private final int[] at = new int[2];
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -125,6 +135,30 @@ final class TouchControlsView extends View
     void applyLook()
     {
         if (layout != null) PadState.sensitivity(layout.look / density);
+    }
+
+    /** Half folded: the split, in window pixels. Negative: the game has the whole window. */
+    void setFold(int gameBottom, int areaTop)
+    {
+        gameBottomInWindow = gameBottom;
+        areaTopInWindow = areaTop;
+        invalidate();
+    }
+
+    /** Where the game's picture ends, in this view's coordinates; 0 when it fills the window. */
+    private float gameBottom()
+    {
+        if (gameBottomInWindow < 0) return 0f;
+        getLocationInWindow(at);
+        return Math.max(0f, Math.min(getHeight(), gameBottomInWindow - at[1]));
+    }
+
+    /** Where the area under the fold starts, in this view's coordinates; 0 when there is none. */
+    private float areaTop()
+    {
+        if (areaTopInWindow < 0) return 0f;
+        getLocationInWindow(at);
+        return Math.max(0f, Math.min(getHeight(), areaTopInWindow - at[1]));
     }
 
     ControlsLayout getLayout() { return layout; }
@@ -230,14 +264,18 @@ final class TouchControlsView extends View
     /** A floating stick's catchment: its range around where it sits, kept on screen. */
     private void zone(ControlsLayout.Control c, RectF out)
     {
+        // Half folded, a stick under the fold has that area as its screen.
+        float top = areaTop();
+        if (cy(c) < top) top = 0f;
         float w = Math.max(c.dynamicW * getWidth(), width(c));
-        float h = Math.max(c.dynamicH * getHeight(), height(c));
+        float h = Math.max(c.dynamicH * (getHeight() - top), height(c));
         float x = cx(c), y = cy(c);
         out.set(x - w / 2f, y - h / 2f, x + w / 2f, y + h / 2f);
         if (out.left < 0) out.offset(-out.left, 0);
         if (out.right > getWidth()) out.offset(getWidth() - out.right, 0);
-        if (out.top < 0) out.offset(0, -out.top);
+        if (out.top < top) out.offset(0, top - out.top);
         if (out.bottom > getHeight()) out.offset(0, getHeight() - out.bottom);
+        if (out.top < top) out.top = top;
     }
 
     // -- input ---------------------------------------------------------------
@@ -267,6 +305,8 @@ final class TouchControlsView extends View
                         startLook(id, x, y, true);
                         return true;
                     }
+                    // A menu, and below the game's picture: nothing is there.
+                    if (gameBottomInWindow >= 0 && y >= gameBottom()) return true;
                     // A menu: let the game have the touch. (A later finger of a
                     // gesture this view already owns cannot be handed over.)
                     return action != MotionEvent.ACTION_DOWN;
@@ -519,7 +559,13 @@ final class TouchControlsView extends View
     @Override protected void onDraw(Canvas canvas)
     {
         if (layout == null) return;
-        if (editing) canvas.drawColor(0x66000000);
+        if (editing)
+        {
+            canvas.drawColor(0x66000000);
+            // Half folded: where the fold is.
+            float foldY = areaTop();
+            if (foldY > 0f) canvas.drawLine(0f, foldY, getWidth(), foldY, guide);
+        }
         for (ControlsLayout.Control c : layout.controls)
         {
             if (!shown(c)) continue;

@@ -34,11 +34,17 @@ import java.util.List;
 //   theme/            optional: an extracted GameHub .gtheme (layout.json at
 //                     formatVersion 2 + assets/). Absent means the built-in
 //                     layout, which has no art.
-//   user.json         what the player changed in the editor: per control id a
-//                     position, a size and whether it is hidden; what each
-//                     button does; buttons added; one opacity; look
+//   user.json         what the player changed in the editor: per profile, per
+//                     control id a position, a size and whether it is hidden;
+//                     what each button does; buttons added; one opacity; look
 //                     sensitivity. The layout itself is never rewritten, so
 //                     "reset" is always possible.
+//
+// There are two profiles, because a half-open foldable is held differently:
+// "normal" (the whole screen) and "tabletop" (half folded: the game above the
+// fold, the controls below it, see TabletopMode). Only where things sit
+// differs between them; what a button does, the added buttons, opacity and
+// look sensitivity are the same in both.
 //
 // Positions are fractions of the window, the centre of the control. Sizes are
 // density-independent.
@@ -46,8 +52,9 @@ final class ControlsLayout
 {
     static final String TAG = "MouseControls";
 
-    /** One arrangement for now; the name is Silksong's, so user.json reads the same. */
-    static final String PROFILE = "normal";
+    /** The names are Silksong's, so user.json reads the same. */
+    static final String PROFILE_NORMAL = "normal";
+    static final String PROFILE_TABLETOP = "tabletop";
 
     /** A button's height at scale 1, in dp. Its width is this times its aspect. */
     static final float BUTTON_DP = 48f;
@@ -210,7 +217,13 @@ final class ControlsLayout
     String name = "Built-in";
     boolean themed;
 
-    private ControlsLayout() { }
+    final String profile;
+    /** Tabletop: where the area under the fold starts, as a fraction of the controls' height. */
+    private float areaTop;
+
+    private ControlsLayout(String profile) { this.profile = profile; }
+
+    boolean tabletop() { return PROFILE_TABLETOP.equals(profile); }
 
     static File dir(Context context)
     {
@@ -221,10 +234,20 @@ final class ControlsLayout
     static File themeDir(Context context) { return new File(dir(context), "theme"); }
     static File userFile(Context context) { return new File(dir(context), "user.json"); }
 
-    /** The layout, with the player's edits applied. */
-    static ControlsLayout load(Context context)
+    /** The whole-screen layout, with the player's edits applied. */
+    static ControlsLayout load(Context context) { return load(context, PROFILE_NORMAL, 0f); }
+
+    /**
+     * The layout for a profile, with the player's edits applied.
+     *
+     * @param areaTop for the tabletop profile: where the area under the fold
+     *        starts, as a fraction of the controls' height. Used only to place
+     *        controls the player has not positioned yet.
+     */
+    static ControlsLayout load(Context context, String profile, float areaTop)
     {
-        ControlsLayout layout = new ControlsLayout();
+        ControlsLayout layout = new ControlsLayout(profile);
+        layout.areaTop = clamp(areaTop, 0f, 0.9f);
         File themeDir = themeDir(context);
         File themeJson = new File(themeDir, "layout.json");
         if (themeJson.isFile())
@@ -242,6 +265,12 @@ final class ControlsLayout
         }
         if (!layout.themed) layout.builtIn();
         layout.addExtras(context);
+        // Half folded, the area under the fold is the controller: a wide, low
+        // screen of its own, much like a phone's. The layout is laid into it
+        // as it would be into that screen -- same place across, squeezed into
+        // the area's height. The player can move all of it.
+        if (layout.tabletop())
+            for (Control c : layout.controls) c.y = layout.areaTop + c.y * (1f - layout.areaTop);
         for (Control c : layout.controls)
         {
             c.defX = c.x;
@@ -294,7 +323,8 @@ final class ControlsLayout
                 o.put("hidden", c.hidden);
                 mine.put(c.id, o);
             }
-            profiles.put(PROFILE, mine);
+            // This profile's positions; the other profile's edits are kept.
+            profiles.put(profile, mine);
             root.put("profiles", profiles);
             JSONObject keys = new JSONObject();
             JSONArray extras = new JSONArray();
@@ -320,7 +350,7 @@ final class ControlsLayout
                 out.write(root.toString(1).getBytes(StandardCharsets.UTF_8));
             }
             if (!tmp.renameTo(file)) throw new java.io.IOException("rename to " + file);
-            Log.i(TAG, "Saved the controls layout");
+            Log.i(TAG, "Saved the " + profile + " controls layout");
         }
         catch (Exception e)
         {
@@ -328,14 +358,14 @@ final class ControlsLayout
         }
     }
 
-    /** A new button for an action, in the middle of the screen, selected by the editor. */
+    /** A new button for an action, in the middle of the controls' area, selected by the editor. */
     Control addButton(String code)
     {
         Control c = new Control();
         c.id = "added-" + Long.toHexString(System.currentTimeMillis());
         initAdded(c, code);
         c.x = c.defX = 0.5f;
-        c.y = c.defY = 0.5f;
+        c.y = c.defY = areaTop + 0.5f * (1f - areaTop);
         controls.add(c);
         return c;
     }
@@ -365,6 +395,7 @@ final class ControlsLayout
                 Control c = new Control();
                 c.id = o.optString("id");
                 initAdded(c, o.optString("code", "A"));
+                // Unplaced in this profile: the middle (moved under the fold by load).
                 c.x = 0.5f;
                 c.y = 0.5f;
                 controls.add(c);
@@ -390,7 +421,7 @@ final class ControlsLayout
                 for (Control c : controls)
                     if (!c.isJoystick() && !c.added && keys.has(c.id)) c.setCode(keys.optString(c.id, c.code));
             JSONObject profiles = root.optJSONObject("profiles");
-            JSONObject mine = profiles != null ? profiles.optJSONObject(PROFILE) : null;
+            JSONObject mine = profiles != null ? profiles.optJSONObject(profile) : null;
             if (mine == null) return;
             for (Control c : controls)
             {

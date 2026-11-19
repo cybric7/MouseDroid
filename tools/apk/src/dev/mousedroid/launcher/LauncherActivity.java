@@ -143,6 +143,14 @@ public class LauncherActivity extends Activity
         uploadAfter = check("Upload saves after playing", "upload_after", true);
         steam.addView(uploadAfter);
 
+        // Foldables. Read by the game when it starts (MouseActivity).
+        LinearLayout fold = Ui.card(this);
+        root.addView(fold, Ui.matchWrap(this, 16));
+        fold.addView(Ui.text(this, "Foldables", 18, Ui.TEXT, true));
+        fold.addView(check("Half-folded mode", "tabletop", true), Ui.matchWrap(this, 8));
+        fold.addView(Ui.text(this, "Hold the phone half open like a laptop: the game takes the half above"
+            + " the fold, the on-screen controls the half below it.", 14, Ui.DIM, false));
+
         // log
         LinearLayout logCard = Ui.card(this);
         root.addView(logCard, Ui.matchWrap(this, 16));

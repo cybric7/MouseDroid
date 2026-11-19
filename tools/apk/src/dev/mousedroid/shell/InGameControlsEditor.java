@@ -98,8 +98,9 @@ final class InGameControlsEditor
         toolbarScroll.setVisibility(View.VISIBLE);
         updateToolbar();
         host.onEditingChanged(true);
-        Toast.makeText(activity, "Drag a control to move it · pinch or −/+ to resize",
-            Toast.LENGTH_SHORT).show();
+        // Each posture has its own arrangement; say which one this is.
+        Toast.makeText(activity, (controls.getLayout().tabletop() ? "Half-folded layout: d" : "D")
+            + "rag a control to move it · pinch or −/+ to resize", Toast.LENGTH_SHORT).show();
     }
 
     /** Leaves edit mode, keeping the changes (saved) or throwing them away. */

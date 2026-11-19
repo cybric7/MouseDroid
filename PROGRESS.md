@@ -321,6 +321,34 @@ renderers near the camera or UI graphics, with materials, keywords and every pro
   still leaves through the bottom edge. Cost: on the unfolded Fold the UI and the gun are about
   78 % of their former size. Checked: title, main menu, gameplay HUD, pause notebook.
 
+## 2026-11-19 (later): half-folded mode
+
+Ported from SilksongAndroid (`FoldInfo`, `TabletopMode`, `TabletopGeometry` in `tools/apk/src/.../shell`).
+Hold the phone half open like a laptop: the game takes the part of the window above the fold, the
+on-screen controls the part below it. Opened flat, the game has the whole screen again.
+
+- **What differs from Silksong**: there is no dual-screen menu to put under the fold, so no virtual
+  display and no panel. The lower half is the controller: buttons, the move stick, and the rest of it
+  turns the view like any empty screen.
+- **Fold and posture** come from the window extensions library (`<uses-library
+  androidx.window.extensions>`, optional, reached by reflection); hinge-angle sensor as fallback. The
+  upright path for passport-shaped foldables and flips (landscape lock lifted while half open) is ported
+  as it was, and not tested: the Fold's fold already runs across the landscape window.
+- **Game side**: nothing new. The player's view is resized, `PadState.view` reports it, and
+  `ScreenCompat.Follow` applies the chosen resolution scale to the new shape (this is also the first
+  test of that path: 2504 x 2256 <-> 2504 x 1128, no stretching).
+- **Controls**: a second profile, `tabletop`, in `user.json` (`profiles.normal` / `profiles.tabletop`).
+  Its default is the normal layout squeezed into the area under the fold; the in-game editor edits
+  whichever profile is in use and draws the fold. A floating stick's range stays under the fold; in a
+  menu a touch under the fold that hits no button is dropped.
+- **Launcher**: "Half-folded mode" box (pref `tabletop`, on by default).
+- **Testing without folding**: `adb shell cmd device_state state 2` (HALF_OPENED; `print-states` lists
+  them), `... state reset` to undo. Or `echo 1 > <ext files>/tabletop_force` (0 = flat, delete = the
+  device's own posture), read once a second. Log tags `MouseTabletop`, `MouseFold`.
+- Checked on the Fold with the device state forced: title, main menu (taps land), gameplay, look by
+  dragging under the fold, back to flat. Not checked: the editor while half folded, the launcher box,
+  a real fold by hand.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.
@@ -370,7 +398,7 @@ renderers near the camera or UI graphics, with materials, keywords and every pro
 - No game content in the APK (same legal model as Silksong).
 
 ### 6. Nice-to-haves
-- Foldable / dual-screen features, as in Silksong.
+- Foldable: half-folded mode done 2026-11-19 (see above).
 - Steam Cloud saves.
 - Mod support (BepInEx weaving, as in Silksong).
 

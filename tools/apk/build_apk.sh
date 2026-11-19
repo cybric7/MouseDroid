@@ -35,6 +35,10 @@ cat > "$W/AndroidManifest.xml" <<EOF
                  android:debuggable="true" android:appCategory="game">
         <!-- As a Unity build with "Start in fullscreen mode" writes it: no system bars. -->
         <meta-data android:name="unity.launch-fullscreen" android:value="true" />
+        <!-- The window extensions library every foldable ships as a system shared library:
+             where the fold is and whether it is half open (shell/FoldInfo.java). Optional, so
+             devices without it install the app all the same and simply report no fold. -->
+        <uses-library android:name="androidx.window.extensions" android:required="false" />
         <!-- The launcher (Play, Steam sign-in, cloud saves) is the app icon. It runs in its own
              process so it outlives the game, whose process ends when the player quits; it then
              resumes and uploads the saves. tools/apk/src/dev/mousedroid/launcher -->
