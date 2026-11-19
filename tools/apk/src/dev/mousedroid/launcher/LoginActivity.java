@@ -90,7 +90,8 @@ public class LoginActivity extends Activity
         scroll.addView(root);
 
         root.addView(Ui.text(this, "Sign in to Steam", 26, Ui.TEXT, true));
-        root.addView(Ui.text(this, "Used only to sync your MOUSE saves with Steam Cloud. "
+        root.addView(Ui.text(this, "Used to sync your MOUSE saves with Steam Cloud and to download what you own: the game's files, "
+            + "and Lossless.dll if you have Lossless Scaling. "
             + "Your password goes to Steam and is not stored.", 14, Ui.DIM, false), Ui.matchWrap(this, 6));
 
         LinearLayout creds = Ui.card(this);

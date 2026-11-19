@@ -30,6 +30,8 @@ cat > "$W/AndroidManifest.xml" <<EOF
     <uses-feature android:glEsVersion="0x00030002" android:required="true" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- "Choose folder": the player's own copy of the game is read where they put it (launcher/GameFiles). -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <application android:label="@string/app_name" android:hasCode="true"
                  android:extractNativeLibs="true" android:largeHeap="true"
                  android:debuggable="true" android:appCategory="game">
@@ -85,7 +87,7 @@ cp "$ROOT/tools/framegen/bloodframe-LICENSE.md" "$W/assets/licenses/"
 
 # The launcher's libraries (JavaSteam + Kotlin/ktor/protobuf, ZXing): tools/apk/fetch_launcher_deps.sh.
 DEPS=${LAUNCHER_DEPS:-"$ROOT/.cache/launcher-deps"}
-[ -f "$DEPS/javasteam-1.8.0.jar" ] || bash "$HERE/fetch_launcher_deps.sh"
+[ -f "$DEPS/javasteam-1.8.0.jar" ] && [ -f "$DEPS/zstd-jni-1.5.7-3.jar" ] || bash "$HERE/fetch_launcher_deps.sh"
 DEP_JARS=("$DEPS"/*.jar)
 CP="$(win "$VAR/Classes/classes.jar");$(win "$ANDROID_JAR")"
 for j in "${DEP_JARS[@]}"; do CP="$CP;$(win "$j")"; done
@@ -111,6 +113,7 @@ fi
 cp "$VAR/Libs/arm64-v8a/libmain.so" "$VAR/Libs/arm64-v8a/libunity.so" "$W/lib/arm64-v8a/"
 "$NDK_BIN/llvm-strip.exe" --strip-unneeded -o "$(win "$W/lib/arm64-v8a/libil2cpp.so")" "$(win "$LIBIL2CPP")"
 cp "$STUBS"/*.so "$W/lib/arm64-v8a/"
+cp "$DEPS"/jni/arm64-v8a/*.so "$W/lib/arm64-v8a/"   # zstd-jni, for the launcher's Steam downloads
 # Wwise: the real Android sound engine and the two plug-ins MOUSE's banks name, from the
 # Wwise Unity integration (Audiokinetic Launcher; not redistributable, so not in the repo).
 WWISE=${WWISE_PLUGINS:-"$ROOT/.cache/wwise-unity/Assets/Wwise/API/Runtime/Plugins/Android/arm64-v8a"}

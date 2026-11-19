@@ -37,7 +37,7 @@ import java.util.concurrent.Executors;
 public class LauncherActivity extends Activity
 {
     private static final String GAME_ACTIVITY = "dev.mousedroid.shell.MouseActivity";
-    private static final int REQ_LOGIN = 1, REQ_LOSSLESS_DLL = 2;
+    private static final int REQ_LOGIN = 1, REQ_LOSSLESS_DLL = 2, REQ_GAME_FOLDER = 3, REQ_FILE_ACCESS = 4;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -50,7 +50,16 @@ public class LauncherActivity extends Activity
     private CheckBox syncBefore, uploadAfter;
     private final ArrayDeque<String> logLines = new ArrayDeque<>();
     private boolean busy, returningFromGame;
+    /** What asked for the sign-in screen, when it was not the Sign in button (run once signed in). */
+    private Runnable afterSignIn;
+    /** The Steam sign-in, for the cards that download with it (the game, Lossless.dll). */
+    private final FrameGenCard.Host steamHost = new FrameGenCard.Host()
+    {
+        @Override public TokenStore.Credentials credentials() { return tokens.read(); }
+        @Override public void signIn(Runnable then) { signInThen(then); }
+    };
     private FrameGenCard frameGen;
+    private GameCard gameFiles;
 
     @Override protected void onCreate(Bundle b)
     {
@@ -119,6 +128,10 @@ public class LauncherActivity extends Activity
         st.addView(status, Ui.weight(this, 8));
         root.addView(st, Ui.matchWrap(this, 10));
 
+        // The player's own copy of the game: a Steam download or a folder they copied over.
+        gameFiles = new GameCard(this, steamHost, REQ_GAME_FOLDER, REQ_FILE_ACCESS);
+        root.addView(gameFiles.build(), Ui.matchWrap(this, 16));
+
         // Steam account + cloud
         LinearLayout steam = Ui.card(this);
         root.addView(steam, Ui.matchWrap(this, 16));
@@ -155,7 +168,7 @@ public class LauncherActivity extends Activity
 
         // Lossless Scaling frame generation, on the player's own Lossless.dll. Read by the game
         // when it starts (shell/FrameGen).
-        frameGen = new FrameGenCard(this, prefs, REQ_LOSSLESS_DLL);
+        frameGen = new FrameGenCard(this, prefs, REQ_LOSSLESS_DLL, steamHost);
         root.addView(frameGen.build(), Ui.matchWrap(this, 16));
 
         // log
@@ -200,6 +213,7 @@ public class LauncherActivity extends Activity
         Ui.enable(uploadAfter, c != null);
         busyBar.setVisibility(busy ? View.VISIBLE : View.GONE);
         if (frameGen != null) frameGen.refresh();   // "Last run" changes while the game plays
+        if (gameFiles != null) gameFiles.refresh();
     }
 
     private String describeLocalSaves()
@@ -254,11 +268,24 @@ public class LauncherActivity extends Activity
     {
         super.onActivityResult(req, res, data);
         if (req == REQ_LOSSLESS_DLL) { frameGen.onPicked(res, data); return; }
-        if (req == REQ_LOGIN && res == RESULT_OK)
+        if (req == REQ_GAME_FOLDER) { gameFiles.onPicked(res, data); return; }
+        if (req == REQ_FILE_ACCESS) { gameFiles.onAccessResult(); return; }
+        if (req == REQ_LOGIN)
         {
+            Runnable then = afterSignIn;
+            afterSignIn = null;
+            if (res != RESULT_OK) return;
             refresh();
-            runSync(CloudSync.Mode.SYNC, null);   // first look at the cloud right away
+            if (then != null) then.run();
+            else runSync(CloudSync.Mode.SYNC, null);   // first look at the cloud right away
         }
+    }
+
+    /** The Steam sign-in screen for something other than the saves; [then] runs once signed in. */
+    void signInThen(Runnable then)
+    {
+        afterSignIn = then;
+        startActivityForResult(new Intent(this, LoginActivity.class), REQ_LOGIN);
     }
 
     private void onMore()

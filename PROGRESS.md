@@ -405,6 +405,45 @@ never in the APK.
   screen: at ~23 FPS the 46 frames a second do not divide 120 Hz evenly, and the game's real rate
   drops a little (30 -> ~28 on the title screen) because the engine shares the GPU.
 
+## 2026-11-19 (evening): game files and Lossless.dll from Steam, or a chosen folder
+
+First stage of "no game in the APK" as in `D:\Games\SilksongAndroid`: the launcher can now get the
+player's own files onto the phone. **It does not build the game from them yet** (see the stages
+below): the game still runs from what the PC pipeline pushed.
+
+- `launcher/SteamDepot.java`: downloads files of an app the signed-in account owns from Steam's
+  content servers (JavaSteam's `cdn.Client`, as Bloodborne's `SteamDllDialog`, not the
+  `javasteam-depotdownloader` artifact Silksong uses). 8 chunks in flight, 16 files open, written
+  to `<name>.part` and renamed when whole; a rerun recognises every chunk already there by its
+  SHA-1, so a 4 GB file resumes mid-way. Free space is checked first. Needs `zstd-jni` (jar + .so,
+  staged by `fetch_launcher_deps.sh`).
+- **Game files card** (`GameCard`, `GameFiles`): "Download from Steam" (app 2416450, depot 2416451,
+  the Windows build, ~10 GB) into `<ext files>/depot`, with progress, stop / resume and delete; or
+  "Choose folder…" for a copy of `steamapps/common/MOUSE`. The folder is used in place and only
+  read; it needs "All files access" (`MANAGE_EXTERNAL_STORAGE`, asked for at that moment) because
+  the APK targets SDK 33. Validation says what is wrong (the parent folder, `MOUSE_Data` itself,
+  a broken copy).
+- **Lossless.dll**: "Get from Steam" on the frame generation card downloads that one file from
+  Lossless Scaling (app 993090) with the same sign-in; "Choose file…" is still there.
+- Checked on the Fold: both cards, the folder route with a stand-in folder (wrong folder, right
+  folder, incomplete copy), and that the Steam buttons open the sign-in when signed out.
+  **Not run: any real Steam download** (it needs the account's sign-in on the phone).
+
+### What "build on the phone" still needs (SilksongAndroid's SetupActivity, plus MOUSE's extras)
+
+1. Unity 6000.3.13 player and il2cpp fetched on the phone (Silksong: `UnityFetcher`, 6000.0.50 pins).
+2. A compiler on the phone: Termux clang + NDK sysroot (`ToolchainFetcher`). Silksong can execute
+   them only because it targets SDK 28; this APK targets 33.
+3. .NET on the phone (Mono hosted in a service) for il2cpp, Roslyn, the IL patcher; then the
+   2151-unit native compile (Silksong: ~17 min for 1550).
+4. MOUSE only: the shader conversion (HLSLcc + glslang built for arm64, and the Python around it
+   ported: there is no Python on the phone), the 4 GB `data.unity3d` and 1255 bundles rewritten
+   (~10 GB more free space), catalog and CRC fixes, native stubs.
+5. MOUSE only: Wwise's Android libraries are Audiokinetic's and cannot be downloaded by the app
+   or shipped. Needs a decision: no sound, or the player supplies them.
+6. Launching from the built files (Silksong's `UnityDex` graft and `GameActivity` redirects; partly
+   here already in `MouseActivity`).
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.

@@ -70,4 +70,22 @@ for jar in $EXTRA_FROM_SILKSONG; do
     if [ -s "$SRC/$jar" ]; then cp "$SRC/$jar" "$OUT/"
     else echo "missing $jar: build SilksongAndroid's launcher once (make dev) or copy it into $OUT" >&2; exit 1; fi
 done
+# zstd-jni: Steam compresses newer depot chunks with Zstandard (JavaSteam's VZstdUtil). Its
+# Android build is an AAR: classes.jar and the JNI library, which build_apk.sh puts in lib/.
+ZSTD=1.5.7-3
+if [ ! -s "$OUT/zstd-jni-$ZSTD.jar" ] || [ ! -s "$OUT/jni/arm64-v8a/libzstd-jni-$ZSTD.so" ]; then
+    mkdir -p "$OUT/jni/arm64-v8a"
+    if [ -s "$SRC/zstd-jni-$ZSTD.jar" ] && [ -s "$SRC/jni/arm64-v8a/libzstd-jni-$ZSTD.so" ]; then
+        cp "$SRC/zstd-jni-$ZSTD.jar" "$OUT/"
+        cp "$SRC/jni/arm64-v8a/libzstd-jni-$ZSTD.so" "$OUT/jni/arm64-v8a/"
+    else
+        echo "downloading zstd-jni-$ZSTD.aar"
+        T=$(mktemp -d)
+        curl -fsSL -o "$T/zstd.aar" "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/$ZSTD/zstd-jni-$ZSTD.aar"
+        unzip -q -o "$T/zstd.aar" classes.jar "jni/arm64-v8a/*" -d "$T"
+        cp "$T/classes.jar" "$OUT/zstd-jni-$ZSTD.jar"
+        cp "$T"/jni/arm64-v8a/*.so "$OUT/jni/arm64-v8a/"
+        rm -rf "$T"
+    fi
+fi
 echo "launcher deps: $(ls "$OUT"/*.jar | wc -l) jars in $OUT"
