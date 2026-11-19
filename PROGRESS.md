@@ -302,6 +302,16 @@ renderers near the camera or UI graphics, with materials, keywords and every pro
 - Checked on the Fold (unfolded): no status bar at title, menu and settings; list shown; applying
   1002 x 902 changed the surface buffer (GPU 60 % -> 31 %), declining the confirmation restored it.
 
+- **Menus by finger: lists jumped to the top and fought a drag.** The game has mouse navigation
+  and controller navigation; in the second, every frame something must be selected and the list
+  scrolls to it. A touchscreen is not a device the game knows, so after any on-screen gamepad
+  button it stayed in controller navigation: a tap on a setting's arrow lost the selection, the
+  first row was re-selected and the page scrolled to the top. `TouchUi.Tick` now calls
+  `InputManager.SetMouseNavigationEnabled(true)` (reflection) on each touch the game sees; the
+  next gamepad button switches back. Checked in Settings > Graphics: drag scrolls and stays,
+  changing Graphics Preset keeps the position. Side effect: the game's pen cursor is drawn where
+  the finger last was.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.

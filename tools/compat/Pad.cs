@@ -86,6 +86,7 @@ namespace MouseDroid
 
         static void Tick()
         {
+            TouchUi.Tick();
             _buf[8] = _locked && !_menu ? 1 : 0;
 
             int lx = _buf[5], ly = _buf[6];
