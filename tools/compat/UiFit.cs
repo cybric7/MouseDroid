@@ -66,6 +66,37 @@ namespace MouseDroid
             float spare = Mathf.Max(0f, canvas.rect.height - scaler.referenceResolution.y);
             var at = new Vector2(_weaponHome.x, _weaponHome.y - spare * 0.5f);
             if (_weapon.anchoredPosition != at) _weapon.anchoredPosition = at;
+
+            // The flash shown when the player is hit is stretched over the same frame; it is
+            // a whole-screen effect, so its top edge goes back up to the screen's.
+            if (_flash == null)
+            {
+                _flash = _weapon.Find("BlinkLight") as RectTransform;
+                if (_flash == null) return;
+                _flashHome = _flash.offsetMax;
+            }
+            var top = new Vector2(_flashHome.x, _flashHome.y + spare);
+            if (_flash.offsetMax != top) _flash.offsetMax = top;
+        }
+
+        // The power-up overlays (hot pepper, spinach, the final boss) fill a fixed 16:9 frame
+        // in the middle of their canvas. They are drawn around the screen's edges, so on a
+        // taller canvas the frame is made as tall as the canvas rather than left as a band.
+        static RectTransform _flash, _overlays;
+        static Vector2 _flashHome, _overlaysHome;
+
+        static void Fill(CanvasScaler scaler)
+        {
+            var canvas = scaler.transform as RectTransform;
+            if (canvas == null) return;
+            if (_overlays == null)
+            {
+                _overlays = canvas.Find("UiOverlays") as RectTransform;
+                if (_overlays == null) return;
+                _overlaysHome = _overlays.sizeDelta;
+            }
+            var size = new Vector2(_overlaysHome.x, Mathf.Max(_overlaysHome.y, canvas.rect.height));
+            if (_overlays.sizeDelta != size) _overlays.sizeDelta = size;
         }
 
         // Every frame (DiagBehaviour); looks four times a second.
@@ -84,6 +115,7 @@ namespace MouseDroid
                 float fit = Fit(scaler, wanted);
                 if (scaler.matchWidthOrHeight != fit) scaler.matchWidthOrHeight = fit;
                 if (scaler.name == "GUI_WeaponController") Ground(scaler);
+                else if (scaler.name == "GUI_FullScreenEffects") Fill(scaler);
             }
             // Scalers come and go with scenes; their ids are never reused, so only size matters.
             if (_wanted.Count > 4096) _wanted.Clear();

@@ -320,6 +320,11 @@ renderers near the camera or UI graphics, with materials, keywords and every pro
   game's values. The gun's canvas (`GUI_WeaponController/Base`) is also moved down so the arm
   still leaves through the bottom edge. Cost: on the unfolded Fold the UI and the gun are about
   78 % of their former size. Checked: title, main menu, gameplay HUD, pause notebook.
+  - Follow-up: the flash on being hit covered only a 16:9 band at the bottom. It is
+    `GUI_WeaponController/Base/BlinkLight`, stretched inside the gun's frame, and went down with
+    it; its top edge is now raised by the same spare height. `GUI_FullScreenEffects/UiOverlays`
+    (hot pepper, spinach, final boss) is a fixed 800 x 450 frame too and is made as tall as its
+    canvas (the art is stretched vertically, not cropped).
 
 ## 2026-11-19 (later): half-folded mode
 
