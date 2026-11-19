@@ -22,7 +22,7 @@ _Last updated: 2026-11-19._
 | Controllers | Work through the game's own gamepad support (checked with a simulated Xbox pad; no real pad tried yet) |
 | Saves | **Fixed** (2026-11-19): save slots and checkpoints write and load; PC saves load unchanged |
 | Launcher | **Started** (2026-11-19): Play, Steam sign-in, Steam Cloud save sync; no game download / folder pick yet |
-| On-device build (as Silksong does) | **Code half works** (2026-11-19): an APK with no game, engine or Wwise in it (`NO_GAME=1`, 68 MB) plays after building on the phone; compiler, .NET and Unity's files fetched on the Fold; the game's code is compiled, converted and built there (`libil2cpp.so`) and Play runs it; the game's data is still built on the PC |
+| On-device build (as Silksong does) | **Code and data work** (2026-11-19): an APK with no game, engine or Wwise in it (`NO_GAME=1`, 72 MB) plays after building on the phone; compiler, .NET, Python and Unity's files fetched on the Fold; the game's code is compiled, converted and built there (`libil2cpp.so`), and its data converted there (`data.apk`, 1,255 bundles: byte-identical to the PC's); about 40 minutes the first time. Not yet run with a real Steam download as the source, nor on an empty phone in one go |
 
 ---
 
@@ -431,6 +431,9 @@ below): the game still runs from what the PC pipeline pushed.
 
 ### What "build on the phone" still needs (SilksongAndroid's SetupActivity, plus MOUSE's extras)
 
+(The list as it stood that evening. Since done: 1 to 3 in stages B1 and B2, 6 in B3, 4 in stage D;
+5 was decided as "the player supplies them", with a silent stand-in until then.)
+
 1. Unity 6000.3.13 player and il2cpp fetched on the phone (Silksong: `UnityFetcher`, 6000.0.50 pins).
 2. A compiler on the phone: Termux clang + NDK sysroot (`ToolchainFetcher`). Silksong can execute
    them only because it targets SDK 28; this APK targets 33.
@@ -671,6 +674,117 @@ screen with sound. The usual build (no switch) is unchanged in what it packs and
   gameplay beyond the title screen with the silent stand-in; the NO_GAME APK still ships the
   port's own patch rules and the Wwise entry-point map (function names) as before.
 
+## 2026-11-19: on-phone build, stage D: the game's data built on the phone
+
+"Build on this phone" now also makes the game's **data** from the player's own game files:
+`data.unity3d` and the 1,255 bundles converted for Android / Vulkan, `data.apk` put together, the
+sound banks copied. With stages B1 to B3 the NO_GAME APK needs nothing from a PC any more. Checked
+on the Fold: the phone's `data.unity3d` and every bundle are **byte-identical** to the PC
+pipeline's, `data.apk` differs only in the two entries that belong to the phone-built code, and
+Play reaches the title screen and the main menu on it, with sound. About **15 minutes** for the
+data the first time (the code before it 19.5 min, the downloads 3.5 min).
+
+**How.** The PC's own Python tools run on the phone as they are, not a port of them:
+
+| Piece | Where | Notes |
+| --- | --- | --- |
+| Python 3.14.10 | `ToolchainFetcher.fetchPython`: Termux's `python`, `libandroid-posix-semaphore`, `libandroid-support`, `libbz2`, `libexpat`, into `<files>/toolchain` beside the compiler (it shares its libffi, zlib, liblzma) | 2 s, +30 MB; each .deb checked against the index's SHA-256; proven by importing what the tools import (`python-ok 3.14.10 android`). No openssl: hashlib has its own SHA-1 / MD5. The PC's venv is 3.14 too |
+| The tools | `assets/ondevice/pytools.zip` (0.7 MB), made by `tools/ondevice/pack_pytools.py`: `tools/shader-port`, `tools/data-port`, `make_data.py` + `patch_catalog_inplace.py`, and from the PC's venv UnityPy 1.25.4 with attrs, fsspec, tpk_ar (MIT / BSD, licences inside) without their compiled helpers | The zip is the same bytes for the same files (sorted, fixed dates): its hash names the tools in every result's note. Unpacked to `<files>/pytools` |
+| Stand-ins | `tools/ondevice/pyshim`: `lz4` (ctypes over liblz4), `brotli`, `PIL` (imported by UnityPy, never used here) | UnityPy's C helper has a pure-Python fallback of its own |
+| Native half | `tools/shader-port/native/build_android.sh` (run by `build_apk.sh`, cached in `.cache/unityvk-android`): `libunityvk.so` = `unityvk.cpp` with HLSLcc + glslang as an arm64 program (3.5 MB; named like a library so Android unpacks it), `libmouselz4.so` = LZ4 **1.9.4** (120 KB; the version inside the PC's python-lz4, cloned at the tag into `.cache/src/lz4`, commit pinned) | In both kinds of APK. Licences in `assets/licenses` |
+| Unity | `UnityFetcher` now also keeps `Data/Resources/unity default resources` (goes into `data.apk`) | A phone that fetched Unity before this fetches the Android module once more (51 s here) |
+| The stage | `build/DataBuild.kt`, called last by `BuildRun` (`gameData`) | Needs the whole game folder (`GameFiles.current`), not only `Managed` |
+
+The tools take the phone's places from the environment and are otherwise the PC's files:
+`MOUSE_UNITYVK` (`convert.py`, `compute.py`), `MOUSE_LZ4` (the stand-in), `MOUSE_GAME_DATA`,
+`MOUSE_UNITY_ANDROID`, `MOUSE_WORK`, `MOUSE_BUNDLES` (`make_data.py`), `MOUSE_SLIM_CACHE`
+(`convert.py` keeps only finished programs: the phone's shader cache is 198 MB instead of 1.8 GB).
+
+**Steps and times on the Fold** (second column: the first run, before the change below):
+
+| Step | First run | Now, cold | Now, shaders cached | Result |
+| --- | --- | --- | --- | --- |
+| `data.unity3d` (`retarget_data.py`) | 10 min 59 s | **6 min 43 s** | 3 min 49 s | `<ext files>/build/image/data.unity3d`, 4,013,523,373 bytes; 5,743 programs converted, 1 dropped (`HDRDebugView`, as on the PC) |
+| bundles (`retarget_bundles.py`) | 7 min 33 s | **7 min 28 s** | the same | `<ext files>/aa/StandaloneWindows64`, 1,255 bundles, 4.2 GB; 299 more programs |
+| `data.apk` (`make_data.py`) | 1 min 24 s | 50 s | | `<ext files>/data.apk`, 4,221,501,679 bytes, 3,431 files; catalog: 1,255 locations, 4 CRCs |
+| sound banks (copied) | 10 s | | | `<ext files>/Audio`, 6,507 files, 1.8 GB |
+| all | 20 min 7 s | **15 min 5 s** | | |
+
+- **One change for the phone's sake in `convert.py`**: the two plain-Python steps per program
+  (GLSL fix-up; SPIR-V to Unity program with SMOL-V) took 6 of the first run's 11 minutes on one
+  core. Where the system can fork they are now dealt out to one child per core
+  (`Converter._each`; Windows has no fork and runs them as before); what a child did not finish
+  the parent does. 274 s became 61 s. The PC's results did not change (bundles rebuilt from an
+  empty cache: identical). Still one core: reading the shaders with UnityPy's pure-Python reader
+  (planning: 94 s for `data.unity3d`, 282 s for the bundles). Looking through the bundles in
+  parallel first was tried and gained nothing (the time is in the 189 bundles that do carry
+  shaders), so it is not in.
+- **What decides "already done"**: each result has a note beside it (`data.unity3d.from`,
+  `aa/StandaloneWindows64/.from`, `data.apk.from`) naming the tools (hash of `pytools.zip` + the
+  two programs' sizes) and the source (size and date of the game's `data.unity3d`; count and
+  bytes of its bundles). `data.apk`'s note also names `data.apk` itself, so one pushed over it
+  from a PC is made again. An app update that changes any tool file makes all three again (the
+  shader cache stays: it is keyed by content and `CONVERTER_VERSION`). A second run with nothing
+  changed: "Game data: already made for these game files", 1 s.
+- **`data.apk` is not remade when only the code is rebuilt.** It carries the metadata of the code
+  built at that moment; `MouseActivity.stageIl2cppData` already puts the installed build's
+  metadata where the engine reads it, whatever `data.apk` holds.
+- **Space**: beside the game's 10 GB, 14 GB: image 3.8, `data.apk` 4.0, bundles 4.2, banks 1.8,
+  shader cache 0.2 (checked before each step; a clear message when short). The image is kept
+  after `data.apk` is made (4 GB that only a rebuild of `data.apk` reads; deleting
+  `<ext files>/build/image` by hand is safe and costs 7 minutes the next time).
+- **Play** (`GameCode.missing`) in the NO_GAME APK now also asks for `data.apk` and `aa/`.
+- **Output**: `<ext files>/build/data.log` has everything the tools printed.
+
+**Checked** (Fold, NO_GAME APK, game folder = the PC's `steamapps/common/MOUSE` copied to
+`<ext files>/depot` with adb and marked complete, standing in for "Download from Steam"):
+- PC first: the tools run the phone's way on the PC (`work/pyphone/run.py`: no site-packages, no
+  compiled helper, the lz4 stand-in over a DLL built from the same LZ4 source) write a
+  `data.unity3d` and 1,255 bundles identical to the PC pipeline's (`cmp`).
+- Phone, both full runs: `data.unity3d` md5 `a9c63520…0120` = the PC's `work/image/data.unity3d`;
+  all 1,255 bundles' md5 = the PC's `work/aa`; `data.apk`: 3,432 entries with the PC's CRC, size
+  and offset each, except `global-metadata.dat` and `unity_app_guid` (the phone-built code's);
+  `Audio`: the same 6,507 names and sizes as the PC-pushed copy.
+- Play from the launcher: `work/d_play1_s.png` (title), `work/d_play3_s.png` (main menu, CONTINUE
+  listed); log: `game data from …/files/data.apk`, `il2cpp data: this phone's build put in …`;
+  the game holds files of `aa`, `Audio`, `data.apk` open; two started OpenSL players; no CRC or
+  bundle error in logcat.
+- Run again with nothing changed: 1 s.
+- **Stop and carry on**: with 587 bundles deleted, Stop 30 s into the bundle step: Python gone
+  within 4 s, "Stopped. Start again to carry on from here."; Start again: "587 to examine", done
+  in 4 min 1 s, `data.apk` not remade, md5 of the image and of all 1,255 bundles still the PC's.
+  (143 deleted: 1 min 21 s.) This needed a fix in `Toolchain.exec`, which every stage uses: Stop
+  used to reach a running program only once it had ended by itself (seen: 7 minutes), because
+  the handler that kills it ran on completion, not on cancellation.
+- An app update that changes a tool: image, bundles and `data.apk` made again, the shaders
+  taken from the cache (image 3 min 49 s instead of 6 min 43 s).
+- The usual APK still builds with the new pieces (360 MB); it was not installed.
+
+**State of the Fold now**: NO_GAME APK (`build/MouseDroid-nogame.apk`, 72 MB); everything the game
+runs on was made on the phone (`data.apk`, `aa`, `Audio`, `<files>/pkg`, `engine`, `unity-dex`) or
+is the player's (`<files>/wwise`). **The PC-pushed data is set aside** as `data.apk.pc`, `aa.pc`,
+`Audio.pc` in `<ext files>` (10 GB; identical content, so they can simply be deleted; to go back
+instead: stop the app, delete `data.apk` / `aa` / `Audio`, rename the three). `<ext files>/depot`
+is the 10 GB adb copy of the game. `tools/deploy.sh` still works and replaces the phone's
+`data.apk` with the PC's.
+
+**Not done / not exercised**:
+- A real Steam download as the source (the game folder was an adb copy), and "Choose folder".
+- The NO_GAME APK on a phone with nothing on it, start to end in one go (each stage was run on
+  this phone, not all from an empty one).
+- Gameplay past the main menu on this data. It is the PC's data byte for byte, so nothing new
+  is expected; not continued into a save so as not to touch the saves.
+- A phone with less memory: Python peaks at 1.9 GB (rewriting the bundles; plus short-lived
+  children) on a 12 GB phone. And heat: after an hour of builds the Fold reported thermal status 4.
+- Stop kills Python; `unityvk` or forked children already running end by themselves within seconds.
+- The known hang on the first launch after an install (`SpawnDatabase`, see 2026-11-17) showed
+  once here too, after the last install: black screen, main thread in
+  `AssetBundleCreateRequest.get_assetBundle` (stacks taken with `diag_stacks`, names from the
+  phone-built library with the toolchain's `gaddr2line`); the second launch was fine. Not the data.
+- The 6 unconverted compute shaders and `HDRDebugView` are the PC's open issues, unchanged.
+- Termux's Python is whatever version its repository carries that day (3.14.10 now): a later
+  3.15 would still run the tools, but nothing pins it.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.
@@ -737,6 +851,10 @@ bash tools/deploy.sh 50           # data.apk → install → delta push → laun
 PY=<venv python>; $PY tools/data-port/retarget_data.py <MOUSE_Data>/data.unity3d work/image/data.unity3d .cache/shadercache
 ONLY_SHADER_BUNDLES=1 $PY tools/data-port/retarget_bundles.py <MOUSE_Data>/StreamingAssets/aa/StandaloneWindows64 work/aa/StandaloneWindows64 .cache/shadercache
 # then push the bundles listed in work/aa/StandaloneWindows64/changed.txt and run deploy.sh
+
+# the APK with no game in it; everything else happens on the phone ("Build on this phone")
+NO_GAME=1 bash tools/apk/build_apk.sh - work/stubs build/MouseDroid-nogame.apk
+# the phone's data tools, run the phone's way on this PC (see stage D): python -S -E -s work/pyphone/run.py <tool> <args>
 ```
 
 Gotchas:

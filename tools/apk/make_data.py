@@ -9,16 +9,19 @@ usage: make_data.py <out data.apk>
 import hashlib, os, struct, sys, uuid, zipfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-GAME = r'D:\SteamLibrary\steamapps\common\MOUSE\MOUSE_Data'
-UNITY = os.path.join(ROOT, '.cache', 'unity-6000.3.13f1', 'android')
-WORK = os.path.join(ROOT, 'work')
+# The places below are this PC's. "Build on this phone" runs this same file and names its own
+# (build/DataBuild.kt): the player's game folder, the Unity files it fetched, its build folder.
+E = os.environ.get
+GAME = E('MOUSE_GAME_DATA') or r'D:\SteamLibrary\steamapps\common\MOUSE\MOUSE_Data'
+UNITY = E('MOUSE_UNITY_ANDROID') or os.path.join(ROOT, '.cache', 'unity-6000.3.13f1', 'android')
+WORK = E('MOUSE_WORK') or os.path.join(ROOT, 'work')
 PKG = os.environ.get('PKG', 'dev.mousedroid')
 # The bundles' folder, written into every catalog location. It must fit the
 # 56-byte token it replaces; for dev.mousedroid the external path fits exactly,
 # so no padding and no symlink (an earlier '/data/user/0/...//////' form failed).
 CONTENT_ROOT = f'/storage/emulated/0/Android/data/{PKG}/files/aa'
 ORIG_BUNDLES = os.path.join(GAME, 'StreamingAssets', 'aa', 'StandaloneWindows64')
-NEW_BUNDLES = os.path.join(WORK, 'aa', 'StandaloneWindows64')
+NEW_BUNDLES = E('MOUSE_BUNDLES') or os.path.join(WORK, 'aa', 'StandaloneWindows64')
 CRC_CACHE = os.path.join(WORK, 'bundle_crcs.json')
 TOKEN = b'{UnityEngine.AddressableAssets.Addressables.RuntimePath}'
 SKIP_STREAMING = {'Audio'}          # Wwise banks are loose files in <ext files>/Audio (Wwise reads them itself)

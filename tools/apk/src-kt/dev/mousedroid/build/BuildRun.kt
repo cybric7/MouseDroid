@@ -10,7 +10,8 @@
 // way tools/build_game.sh does it on a PC: the Input System and the port's own assembly are
 // compiled, the assemblies staged and patched, il2cpp turns them into C++, and that is
 // compiled into libil2cpp.so and installed where the game activity looks for it
-// (BuildInstallation). The game's DATA is not built here yet: it stays what the PC made.
+// (BuildInstallation). Last, the game's DATA: the PC's own Python tools run under a fetched
+// Python and turn the player's Windows files into what the Android player reads (DataBuild).
 
 package dev.mousedroid.build
 
@@ -61,7 +62,7 @@ object BuildRun {
             val t0 = System.currentTimeMillis()
             val end = try {
                 stages(app)
-                "Done in ${secs(t0)}. Play now starts the game code built on this phone."
+                "Done in ${secs(t0)}. Play now starts the game built on this phone."
             } catch (e: CancellationException) {
                 "Stopped. Start again to carry on from here."
             } catch (t: Throwable) {
@@ -179,6 +180,41 @@ object BuildRun {
         }
 
         gameCode(context, toolchain, unity)
+        gameData(context, toolchain, unity)
+    }
+
+    /**
+     * The game's data, from the player's own game files: data.unity3d and the bundles
+     * converted for Android and Vulkan, data.apk put together, the sound banks copied.
+     * tools/data-port and tools/apk/make_data.py, on the phone.
+     */
+    private suspend fun gameData(context: Context, toolchain: File, unity: File) {
+        val root = Il2cppConverter.rootFor(context)
+        // The code needs only the game's assemblies; this needs the rest of it as well.
+        val game = GameFiles.current(context) ?: throw java.io.IOException(
+            "the game's code is built, but its data needs the whole game on this phone: finish the " +
+                "download on the launcher's first screen (\"Game files\"), or choose the complete folder.",
+        )
+        if (DataBuild.isCurrent(context, root, game)) {
+            log("Game data: already made for these game files")
+            return
+        }
+
+        // 11. Python, which the data tools are written in.
+        if (ToolchainFetcher.pythonPresent(toolchain)) {
+            log("Python: already here")
+        } else {
+            val t0 = System.currentTimeMillis()
+            ToolchainFetcher.fetchPython(toolchain).collect { show(it.step, it.detail, it.fraction) }
+            log("Python: fetched and tested in ${secs(t0)}")
+        }
+        log("  " + runCatching { File(toolchain, "python-verified").readLines().first() }.getOrDefault("?"))
+
+        // 12. Shaders, data.unity3d, bundles, data.apk, sound banks.
+        val t0 = System.currentTimeMillis()
+        DataBuild.build(context, toolchain, unity, root, game) { log(it) }
+            .collect { show(it.step, it.detail, it.fraction) }
+        log("Game data: ready in ${secs(t0)}")
     }
 
     /**

@@ -347,6 +347,7 @@ object UnityFetcher {
         "Variations/il2cpp/Release/Classes/",               // classes.jar: Unity's Java half
         "Variations/il2cpp/Managed/",                       // UnityEngine.*.dll for Android
         "Source/",                                          // UnityPlayerActivity.java
+        "Data/Resources/",                                  // "unity default resources": goes into data.apk
     )
 
     private val ANDROID_REQUIRED = listOf(
@@ -356,6 +357,7 @@ object UnityFetcher {
         "Variations/il2cpp/Release/Classes/classes.jar",
         "Variations/il2cpp/Managed/UnityEngine.CoreModule.dll",
         "Source/com/unity3d/player/UnityPlayerActivity.java",
+        "Data/Resources/unity default resources",
     )
 
     private suspend fun fetchAndroidModule(dest: File, onProgress: (String, Long, Long) -> Unit) {

@@ -89,6 +89,17 @@ object ToolchainFetcher {
         "liblzma", "libiconv",
     )
 
+    /**
+     * Python, for the game's DATA (build/DataBuild.kt): the PC's own data tools are Python and
+     * run on the phone as they are. Termux's build goes into the same tree as the compiler and
+     * shares its libffi, zlib and liblzma. Only what the interpreter and the handful of
+     * standard modules the tools import need to load: no openssl (hashlib has its own SHA-1
+     * and MD5), no sqlite, no readline.
+     */
+    private val PYTHON_PACKAGES = listOf(
+        "python", "libandroid-posix-semaphore", "libandroid-support", "libbz2", "libexpat",
+    )
+
     // ── NDK ────────────────────────────────────────────────────────────────
 
     // r27 is what Unity 6000.0 and 6000.3 ship, so the prebuilt baselib.a was compiled
@@ -153,7 +164,7 @@ object ToolchainFetcher {
         val index: Map<String, Package>
         if (TERMUX_PACKAGES.any { !staged(root, it) }) {
             send(Progress("Compiler index", -1f, "asking Termux what is current"))
-            index = termuxIndex()
+            index = termuxIndex(TERMUX_PACKAGES)
         } else {
             index = emptyMap()
         }
@@ -195,6 +206,68 @@ object ToolchainFetcher {
         send(Progress("Compiler ready", 1f, ""))
     }.flowOn(Dispatchers.IO)
 
+    // ── Python ─────────────────────────────────────────────────────────────
+
+    /** Termux names the program python3.NN and links python3 to it; the link survives a version change. */
+    fun python(root: File): File = File(root, "usr/bin/python3")
+
+    /** What Python needs on top of [Toolchain.environment]: its own tree is not where it was built for. */
+    fun pythonEnvironment(root: File): Map<String, String> = Toolchain.environment(root) + mapOf(
+        "PYTHONHOME" to File(root, "usr").absolutePath,
+        "PYTHONUNBUFFERED" to "1",
+        "PYTHONNOUSERSITE" to "1",
+        "PYTHONIOENCODING" to "utf-8",
+    )
+
+    private fun pythonMarker(root: File) = File(root, "python-verified")
+
+    fun pythonPresent(root: File): Boolean = pythonMarker(root).isFile && python(root).exists()
+
+    /** One line that only prints when every module the data tools import has loaded. */
+    private const val PYTHON_PROBE =
+        "import sys, ctypes, zlib, lzma, hashlib, json, struct, zipfile, uuid, subprocess, " +
+            "concurrent.futures, asyncio, importlib.resources; " +
+            "hashlib.sha1(b'x'); hashlib.md5(b'x'); print('python-ok', sys.version.split()[0], sys.platform)"
+
+    /**
+     * Fetches Python into the compiler's tree and proves it by importing what the data tools
+     * import. Same rules as the compiler: each .deb checked against the index's SHA-256, each
+     * package recorded once unpacked, so a second run only fetches what is missing.
+     */
+    fun fetchPython(root: File): Flow<Progress> = channelFlow {
+        root.mkdirs()
+        val notes = StringBuilder()
+        if (PYTHON_PACKAGES.any { !staged(root, it) }) {
+            send(Progress("Python index", -1f, "asking Termux what is current"))
+            val index = termuxIndex(PYTHON_PACKAGES)
+            for ((n, name) in PYTHON_PACKAGES.withIndex()) {
+                coroutineContext.ensureActive()
+                if (staged(root, name)) continue
+                val pkg = index[name] ?: throw IOException("Termux has no package named $name for aarch64")
+                notes.append(pkg.name).append(' ').append(pkg.version).append('\n')
+                val step = "Python (${n + 1}/${PYTHON_PACKAGES.size})"
+                send(Progress(step, 0f, pkg.name))
+                fetchDeb(root, pkg) { done, total ->
+                    trySend(Progress(step, done.toFloat() / total, "${pkg.name} ${mb(done, total)}"))
+                }
+                markStaged(root, name)
+            }
+            if (notes.isNotEmpty()) File(root, "manifest.txt").appendText(notes.toString())
+        }
+        send(Progress("Checking Python", -1f, "importing what the data tools need"))
+        val result = Toolchain.exec(
+            listOf(python(root).absolutePath, "-c", PYTHON_PROBE),
+            env = pythonEnvironment(root),
+        )
+        val ok = result.output.lineSequence().firstOrNull { it.startsWith("python-ok") }
+        if (!result.ok || ok == null) {
+            throw IOException("the fetched Python does not work (exit ${result.code}): " +
+                result.output.trim().lines().takeLast(3).joinToString(" | ").take(400))
+        }
+        pythonMarker(root).writeText(ok + "\n" + notes)
+        send(Progress("Python ready", 1f, ok.removePrefix("python-ok ")))
+    }.flowOn(Dispatchers.IO)
+
     // ── Termux packages ────────────────────────────────────────────────────
 
     private data class Package(
@@ -219,7 +292,7 @@ object ToolchainFetcher {
         File(root, "staged/$name").writeText("")
     }
 
-    private fun termuxIndex(): Map<String, Package> {
+    private fun termuxIndex(wanted: Collection<String>): Map<String, Package> {
         val text = open(TERMUX_INDEX).use { GZIPInputStream(it).readBytes().toString(Charsets.UTF_8) }
         val out = HashMap<String, Package>()
         for (stanza in text.split("\n\n")) {
@@ -234,7 +307,7 @@ object ToolchainFetcher {
                 f[key] = line.substring(i + 1).trim()
             }
             val name = f["Package"] ?: continue
-            if (name !in TERMUX_PACKAGES) continue
+            if (name !in wanted) continue
             val path = f["Filename"] ?: continue
             val sha = f["SHA256"] ?: continue
             // A repository can carry several versions of a package. Later

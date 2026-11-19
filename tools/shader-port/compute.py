@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dxbc, glslfix, spv
 
-UNITYVK = os.path.join(HERE, 'native', 'unityvk.exe')
+UNITYVK = os.environ.get('MOUSE_UNITYVK') or os.path.join(HERE, 'native', 'unityvk.exe')   # the phone names its own build
 HLSLCC_FLAGS = 0x40000 | 0x1 | 0x8000000
 D3D11, VULKAN = 2, 21
 OUT_BUFFER, OUT_TEXTURE = 0x02000000, 0x80000000

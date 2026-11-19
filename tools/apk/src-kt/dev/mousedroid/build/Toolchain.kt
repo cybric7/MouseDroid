@@ -29,8 +29,12 @@ package dev.mousedroid.build
 
 import dev.mousedroid.launcher.LauncherLog
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.File
@@ -163,16 +167,31 @@ object Toolchain {
         val onCancel = coroutineContext[Job]?.invokeOnCompletion {
             if (process.isAlive) process.destroyForcibly()
         }
+        // That handler alone is too late: this coroutine only completes once the read loop
+        // below has ended, which is when the process has. (Seen: Stop during a seven minute
+        // step did nothing until the step was over.) A child coroutine that does nothing is
+        // cancelled the moment its parent is, and takes the process with it.
+        val watcher = CoroutineScope(coroutineContext).launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { if (process.isAlive) process.destroyForcibly() }
+        }
         try {
-            BufferedReader(InputStreamReader(process.inputStream)).use { r ->
-                while (true) {
-                    val line = r.readLine() ?: break
-                    if (collected.length < MAX_CAPTURED) collected.append(line).append('\n')
-                    onLine(line)
+            try {
+                BufferedReader(InputStreamReader(process.inputStream)).use { r ->
+                    while (true) {
+                        val line = r.readLine() ?: break
+                        if (collected.length < MAX_CAPTURED) collected.append(line).append('\n')
+                        onLine(line)
+                    }
                 }
+            } catch (e: java.io.IOException) {
+                // Killing the process under a blocked read ends the read with "read interrupted
+                // by close()". After a Stop that is the stop, not a failure.
+                coroutineContext[Job]?.let { if (it.isCancelled) throw kotlinx.coroutines.CancellationException("stopped") }
+                throw e
             }
             Result(process.waitFor(), collected.toString())
         } finally {
+            watcher.cancel()
             onCancel?.dispose()
             if (process.isAlive) {
                 process.destroyForcibly()

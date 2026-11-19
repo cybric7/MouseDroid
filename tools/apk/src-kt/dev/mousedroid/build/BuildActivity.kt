@@ -84,9 +84,10 @@ class BuildActivity : Activity() {
         root.addView(
             label(
                 "Experimental. Downloads a compiler (about 0.5 GB on the phone) and Unity's own files " +
-                    "(a 2.4 GB download, 0.3 GB kept), then builds the game's code from your game files " +
-                    "(about 3 GB of working files, about 20 minutes the first time). Play then starts the " +
-                    "code built here. The game's data still comes from a PC. Use Wi-Fi.",
+                    "(a 2.4 GB download, 0.3 GB kept), then builds the game from your game files: its code " +
+                    "(about 3 GB of working files, about 20 minutes the first time) and its data (about " +
+                    "14 GB beside the game's own 10 GB, about 15 minutes). Play then starts the game " +
+                    "built here. Use Wi-Fi, and keep this screen open.",
                 14f, dim,
             ),
             matchWrap(6f),

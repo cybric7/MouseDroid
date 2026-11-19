@@ -79,7 +79,7 @@ public final class GameFiles
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
 
     /** The game's folder to use: the chosen one when it is (still) a game, else a finished download. Null: none. */
-    static File current(Context c)
+    public static File current(Context c)
     {
         File chosen = chosen(c);
         if (chosen != null && problemWith(chosen) == null) return chosen;

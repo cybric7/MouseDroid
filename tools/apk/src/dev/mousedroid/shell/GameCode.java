@@ -17,6 +17,9 @@ import java.io.File;
  *   <files>/unity-dex/classes.jar                             Unity's Java classes as dex (build/UnityDex.kt)
  *   <files>/wwise/*.so                                        the player's sound engine (launcher/WwiseFiles)
  *
+ * The game's data is in neither kind of APK: <external files>/data.apk, aa/ and Audio/, made on
+ * the phone by build/DataBuild.kt or pushed from a PC (tools/deploy.sh).
+ *
  * Read by the launcher (may Play start?), the build screen (what is still to do) and the game
  * activity (which files to load). Plain Java with no Unity type in it, so it loads in any process.
  */
@@ -81,6 +84,19 @@ public final class GameCode
         if (phoneBuild(context) == null) return "the game's code has not been built on this phone yet";
         if (!engineStaged(context)) return "Unity's engine is not installed on this phone yet";
         if (unityDex(context).length() == 0) return "Unity's Java classes are not prepared on this phone yet";
+        return missingData(context);
+    }
+
+    /**
+     * The same for the game's data, which is never in an APK: data.apk and the bundles beside
+     * it in the app's external folder (build/DataBuild.kt makes them; tools/deploy.sh pushes a
+     * PC's). Only that they are there, not whose they are.
+     */
+    public static String missingData(Context context)
+    {
+        File ext = context.getExternalFilesDir(null);
+        if (new File(ext, "data.apk").length() == 0 || !new File(ext, "aa/StandaloneWindows64").isDirectory())
+            return "the game's data has not been made on this phone yet";
         return null;
     }
 }

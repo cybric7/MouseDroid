@@ -150,6 +150,10 @@ else
     echo "NO-WWISE-MAP: no Wwise integration at $WWISE_GEN and no work/ak_pinvoke_map.txt:" \
          "this APK cannot build the game's code on the phone" >&2
 fi
+# What "Build on this phone" builds the game's DATA with (build/DataBuild.kt): the PC's own
+# Python tools with UnityPy (tools/ondevice/pack_pytools.py; Python itself the phone fetches),
+# and further down the two native programs behind them, cross-built here.
+"$PYTHON" "$ROOT/tools/ondevice/pack_pytools.py" "$(win "$(dirname "$PYTHON")/../Lib/site-packages")" "$(win "$OD/pytools.zip")"
 "$BT/aapt2.exe" compile -o "$(win "$W/res.zip")" --dir "$(win "$W/res")"
 "$BT/aapt2.exe" link -o "$(win "$W/base.apk")" -I "$(win "$ANDROID_JAR")" \
     --manifest "$(win "$W/AndroidManifest.xml")" -R "$(win "$W/res.zip")" --auto-add-overlay
@@ -269,6 +273,13 @@ fi
 cp "$MONO"/jniLibs/arm64-v8a/*.so "$W/lib/arm64-v8a/"
 "$NDK_BIN/clang.exe" --target=aarch64-linux-android29 -shared -fPIC -O2 -Wl,-z,max-page-size=16384 \
     -o "$(win "$W/lib/arm64-v8a/libmonojni.so")" "$(win "$HERE/mono/monojni.c")" -llog -ldl
+
+# The data tools' native half: libunityvk.so (HLSLcc + glslang, the shader compiler; a program,
+# named like a library so that Android unpacks it) and libmouselz4.so (liblz4 for Python).
+NATIVE_OUT="$ROOT/.cache/unityvk-android-out"
+bash "$ROOT/tools/shader-port/native/build_android.sh" "$NATIVE_OUT" >/dev/null
+cp "$NATIVE_OUT"/libunityvk.so "$NATIVE_OUT"/libmouselz4.so "$W/lib/arm64-v8a/"
+cp "$NATIVE_OUT"/licenses/* "$W/assets/licenses/"
 
 # Lossless Scaling frame generation: the engine and this port's side of it (tools/framegen).
 # No Lossless Scaling code or shaders: those come from the Lossless.dll the player picks.

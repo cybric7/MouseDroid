@@ -19,7 +19,7 @@ import dxbc, glslfix, smolv, spv
 from ublob import parse_subprogram, write_subprogram, write_params
 from ushader import (PLAT_D3D, PLAT_VULKAN, platform_entries, subprograms, merged_params, name_table, dxbc_of)
 
-UNITYVK = os.path.join(HERE, 'native', 'unityvk.exe')
+UNITYVK = os.environ.get('MOUSE_UNITYVK') or os.path.join(HERE, 'native', 'unityvk.exe')   # the phone names its own build
 SUBPROG_VERSION = 0x0C0A75BA
 PARAMS_VERSION = 202012090
 GPU_SPIRV = 25
@@ -357,6 +357,9 @@ class Converter:
             for i, st in enumerate(stages):
                 p = os.path.join(d, f'{i}.dxbc'); open(p, 'wb').write(st.dxbc); paths.append(p)
             hl.append(f'{os.path.join(d, "s")}\t{HLSLCC_FLAGS:x}\t{"|".join(paths)}')
+        # Said out loud because on a phone this is minutes ("Build on this phone" shows the lines).
+        say = (lambda m: print(f'  {len(self.pending)} programs: {m}', flush=True)) if len(self.pending) >= 100 else (lambda m: None)
+        say('DXBC -> GLSL (HLSLcc)')
         _run_parallel('hlsl', hl, work)
         # One unityvk process serves a whole job file; if it dies on one program the rest
         # of its file never runs. Re-queue what has no output until a round changes nothing.
@@ -371,49 +374,99 @@ class Converter:
                 break
             left = still
 
+        failed = lambda key: os.path.exists(os.path.join(self._dir(key), 'error.txt'))
+        self._each(self._fuse, lambda key: failed(key) or
+                   os.path.exists(os.path.join(self._dir(key), f'f.{len(self.pending[key][0]) - 1}.glsl')))
         sp = []
         for key, (stages, _) in self.pending.items():
             d = self._dir(key)
-            try:
-                srcs = []
-                for i in range(len(stages)):
-                    g = os.path.join(d, f's.{i}.glsl')
-                    if not os.path.exists(g):
-                        err = os.path.join(d, 's.err')
-                        raise ConvertError('hlslcc: ' + (open(err).read() if os.path.exists(err) else 'no output'))
-                    srcs.append(open(g).read())
-                fused, _ = glslfix.fuse(srcs, {})
-                fused = [apply_overrides(src, STAGE_GLSL[st.key], getattr(st, 'shader', None)) for st, src in zip(stages, fused)]
-                # the last stage before rasterisation flips Y, as Unity's Vulkan shaders do
-                keys = [st.key for st in stages]
-                last = max((i for i, k in enumerate(keys) if k in ('progVertex', 'progDomain', 'progGeometry')),
-                           key=lambda i: ('progVertex', 'progDomain', 'progGeometry').index(keys[i]), default=None)
-                if last is not None:
-                    fused[last] = glslfix.flip_y(fused[last], STAGE_GLSL[keys[last]])
-                for i, (st, src) in enumerate(zip(stages, fused)):
-                    p = os.path.join(d, f'f.{i}.glsl'); open(p, 'w').write(src)
-                    sp.append(f'{p}\t{STAGE_GLSL[st.key]}\t{os.path.join(d, f"f.{i}.spv")}')
-            except (ConvertError, glslfix.FuseError) as e:
-                open(os.path.join(d, 'error.txt'), 'w').write(str(e))
+            if not failed(key):
+                sp += [f'{os.path.join(d, f"f.{i}.glsl")}\t{STAGE_GLSL[st.key]}\t{os.path.join(d, f"f.{i}.spv")}'
+                       for i, st in enumerate(stages)]
+        say('GLSL -> SPIR-V (glslang)')
         _run_parallel('spv', sp, work)
 
-        for key, (stages, vsub) in self.pending.items():
-            d = self._dir(key)
-            if os.path.exists(os.path.join(d, 'error.txt')):
-                continue
-            try:
-                spirvs = []
-                for i in range(len(stages)):
-                    p = os.path.join(d, f'f.{i}.spv')
-                    if not os.path.exists(p):
-                        raise ConvertError('glslang: ' + open(p + '.err').read())
-                    spirvs.append(open(p, 'rb').read())
-                sub, params = build_program(stages, spirvs, vsub)
-                open(os.path.join(d, 'sub.bin'), 'wb').write(sub)
-                open(os.path.join(d, 'params.bin'), 'wb').write(params)
-            except ConvertError as e:
-                open(os.path.join(d, 'error.txt'), 'w').write(str(e))
+        say('SPIR-V -> Unity programs')
+        self._each(self._finish, lambda key: self.result_status(key) is not None)
+        if os.environ.get('MOUSE_SLIM_CACHE'):
+            # The phone keeps only what a later run reads back (the DXBC, GLSL and SPIR-V on
+            # the way are nine tenths of the cache, and it sits in the app's own storage).
+            for key in self.pending:
+                d = self._dir(key)
+                for f in os.listdir(d):
+                    if f not in ('sub.bin', 'params.bin', 'error.txt'):
+                        os.remove(os.path.join(d, f))
         self.pending = {}
+
+    def _fuse(self, key):
+        """HLSLcc's GLSL per stage (s.N.glsl) -> the GLSL glslang gets (f.N.glsl), or error.txt."""
+        stages, _ = self.pending[key]
+        d = self._dir(key)
+        try:
+            srcs = []
+            for i in range(len(stages)):
+                g = os.path.join(d, f's.{i}.glsl')
+                if not os.path.exists(g):
+                    err = os.path.join(d, 's.err')
+                    raise ConvertError('hlslcc: ' + (open(err).read() if os.path.exists(err) else 'no output'))
+                srcs.append(open(g).read())
+            fused, _ = glslfix.fuse(srcs, {})
+            fused = [apply_overrides(src, STAGE_GLSL[st.key], getattr(st, 'shader', None)) for st, src in zip(stages, fused)]
+            # the last stage before rasterisation flips Y, as Unity's Vulkan shaders do
+            keys = [st.key for st in stages]
+            last = max((i for i, k in enumerate(keys) if k in ('progVertex', 'progDomain', 'progGeometry')),
+                       key=lambda i: ('progVertex', 'progDomain', 'progGeometry').index(keys[i]), default=None)
+            if last is not None:
+                fused[last] = glslfix.flip_y(fused[last], STAGE_GLSL[keys[last]])
+            for i, src in enumerate(fused):
+                open(os.path.join(d, f'f.{i}.glsl'), 'w').write(src)
+        except (ConvertError, glslfix.FuseError) as e:
+            open(os.path.join(d, 'error.txt'), 'w').write(str(e))
+
+    def _finish(self, key):
+        """The stages' SPIR-V (f.N.spv) -> the Unity program (sub.bin, then params.bin), or error.txt."""
+        stages, vsub = self.pending[key]
+        d = self._dir(key)
+        if os.path.exists(os.path.join(d, 'error.txt')):
+            return
+        try:
+            spirvs = []
+            for i in range(len(stages)):
+                p = os.path.join(d, f'f.{i}.spv')
+                if not os.path.exists(p):
+                    raise ConvertError('glslang: ' + open(p + '.err').read())
+                spirvs.append(open(p, 'rb').read())
+            sub, params = build_program(stages, spirvs, vsub)
+            open(os.path.join(d, 'sub.bin'), 'wb').write(sub)
+            open(os.path.join(d, 'params.bin'), 'wb').write(params)
+        except ConvertError as e:
+            open(os.path.join(d, 'error.txt'), 'w').write(str(e))
+
+    def _each(self, fn, done):
+        """fn(key) for every pending program.
+
+        These steps are plain Python: seconds on a PC, minutes of one core on a phone. Where the
+        system can fork (the phone; Windows cannot) the programs are dealt out to one child per
+        core, each writing its own programs' files. Whatever a child did not get to -- done(key)
+        is false -- is done here afterwards, so a child that died costs time and nothing else."""
+        keys = list(self.pending)
+        n = min(os.cpu_count() or 1, len(keys) // 64)
+        if hasattr(os, 'fork') and n > 1:
+            sys.stdout.flush()
+            pids = []
+            for i in range(n):
+                pid = os.fork()
+                if pid == 0:
+                    code = 1
+                    try:
+                        for k in keys[i::n]: fn(k)
+                        code = 0
+                    finally:
+                        os._exit(code)
+                pids.append(pid)
+            for pid in pids: os.waitpid(pid, 0)
+            keys = [k for k in keys if not done(k)]
+        for k in keys: fn(k)
 
 
 # ── shader-level conversion ────────────────────────────────────────────────
