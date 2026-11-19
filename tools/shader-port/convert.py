@@ -83,7 +83,7 @@ class Stage:
 #   5: ... recorded as texture parameters hlslcc_fbinput_N, which is where the engine looks
 #   6: structured buffers are named (they were written with an empty name and never bound)
 #   7: ... and textures are never renumbered onto a storage buffer's binding
-CONVERTER_VERSION = 7
+CONVERTER_VERSION = 10
 
 
 # Debug overrides (debug_overrides.json beside this file), for printf-style shader
@@ -288,7 +288,7 @@ def build_program(stages, spirvs, d3d_vs_sub):
         params['binds'].append(dict(name=name, kind=0, index=(mask << 24) | b, sampler=-1, extra=extra))
     for name in sorted(buffers):
         mask, b = buffers[name]
-        params['binds'].append(dict(name=name, kind=2, index=(mask << 24) | b, arr=0))
+        params['binds'].append(dict(name=name, kind=2, index=(mask << 24) | b, arr=1))   # 1 as in Unity's own Vulkan programs
     for name in sorted(cbuffers):
         cb, mask, binding = cbuffers[name]
         params['binds'].append(dict(name=name, kind=1, index=(mask << 24) | (1 << 16) | binding, arr=0))

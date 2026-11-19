@@ -51,6 +51,16 @@ namespace MouseDroid
                 File.WriteAllText(Path.Combine(_outDir, "urp.txt"), answer);
                 Debug.LogWarning("[MouseDroid] urp: " + answer);
             }
+            var scene = Path.Combine(Application.persistentDataPath, "scene");
+            if (File.Exists(scene))
+            {
+                string answer;
+                try { answer = Scene.Run(File.ReadAllText(scene).Split((char[])null, System.StringSplitOptions.RemoveEmptyEntries)); }
+                catch (System.Exception e) { answer = e.ToString(); }
+                finally { File.Delete(scene); }
+                Directory.CreateDirectory(_outDir);
+                File.WriteAllText(Path.Combine(_outDir, "scene.txt"), answer);
+            }
             var probe = Path.Combine(Application.persistentDataPath, "probe");
             if (File.Exists(probe))
             {

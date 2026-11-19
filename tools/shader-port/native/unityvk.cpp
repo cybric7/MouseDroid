@@ -170,7 +170,15 @@ int main(int argc, char** argv) {
             if (!readFile(stages[i], dxbc[i])) { log += "cannot read " + stages[i] + "\n"; good = false; break; }
             deps.ui32ProgramStages |= psFlagOf(dxbc[i]);
         }
-        for (size_t i = 0; i < stages.size() && good; i++) {
+        // HLSLcc resets the shared varying table when it starts a pixel shader: it expects the
+        // pixel stage first, so its inputs fix the locations (and interpolation modes) and the
+        // earlier stages' outputs follow them. Any other order leaves the stages disagreeing
+        // whenever the pixel shader reads only some of the varyings.
+        std::vector<size_t> order;
+        for (size_t i = 0; i < stages.size() && good; i++) if (psFlagOf(dxbc[i]) == PS_FLAG_PIXEL_SHADER) order.push_back(i);
+        for (size_t i = 0; i < stages.size() && good; i++) if (psFlagOf(dxbc[i]) != PS_FLAG_PIXEL_SHADER) order.push_back(i);
+        for (size_t oi = 0; oi < order.size() && good; oi++) {
+            size_t i = order[oi];
             Diag diag;
             HLSLccSamplerPrecisionInfo prec;
             GlExtensions ext = {};

@@ -254,6 +254,32 @@ Steam Cloud saves. The game activity is unchanged and still startable directly (
 - Verified on the Fold: launcher and sign-in screens, JavaSteam connects and gets a QR challenge.
   Steam sign-in and a real cloud sync need the owner's account (pending).
 
+## 2026-11-19: sprites (gun, enemies, HUD faces, pause book) and StretchAndSquash props fixed
+
+Two converter bugs, both found with the new scene dump (`tools/scene.sh`, `tools/compat/Scene.cs`:
+renderers near the camera or UI graphics, with materials, keywords and every property).
+
+- **Packed sprites drew nothing or a dot pattern.** The gun, enemies, HUD portraits and the pause
+  notebook are `PackedSprite(UI)Renderer`s: a `StructuredBuffer<uint> _CellStatus` (one uint per
+  8x8 cell) plus a remap texture. Unity's parameters do not carry a structured buffer's element
+  size, and for raster shaders the converter never took it from the bytecode, so HLSLcc invented
+  an element of the wrong size (`uint[580]`) and every read past element 0 left the buffer.
+  `dxbc.with_rdef` now fills stride and counter from the DXBC declarations for every shader.
+  Buffer binds are also written with array size 1, as in Unity's own Vulkan programs.
+- **Varying locations disagreed between stages** whenever the pixel shader reads only some of the
+  vertex outputs (the typewriter's `Mouse/StretchAndSquash` sampled its texture with the normal;
+  window glass and light shafts were affected too). HLSLcc clears its shared varying table when it
+  starts a pixel shader, so the pixel stage must be translated first; `unityvk` now does that.
+- `CONVERTER_VERSION` 10. Checked on the Fold in the zeppelin level: gun idle and firing, health
+  portrait, pause notebook, typewriter, window light shafts. Enemies use the same shader path but
+  were not looked at in a fight.
+- Trap: `Unlit/SH_PackedSpriteUI` exists in `data.unity3d` and again in a bundle, and the game
+  uses the bundle's copy. After a converter change always rebuild and push the bundles too
+  (`ONLY_SHADER_BUNDLES=1 retarget_bundles.py`, `tools/push_bundles.sh`), or a fix looks like it
+  did nothing. `work/findshader.py <shader name>` lists a shader's passes and cache folders.
+- `tools/tap.sh x y [ms]` taps only while the game has focus; `build_game.sh` now stops when the
+  compat library fails to compile (it used to continue with the old one).
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.

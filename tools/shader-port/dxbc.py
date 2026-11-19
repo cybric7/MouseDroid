@@ -262,6 +262,17 @@ def build_rdef(params, prog_type, major, minor):
 
 def with_rdef(dxbc, params):
     ptype, major, minor = shader_version(dxbc)
+    # Unity's parameters do not carry a structured buffer's element size (or an append buffer's
+    # counter); only the bytecode does. Without it HLSLcc invents an element type of the wrong
+    # size and every read past element 0 lands outside the buffer.
+    decl = declarations(dxbc)
+    binds = []
+    for b in params['binds']:
+        if b['kind'] in (2, 3):
+            d = decl.get(('srv' if b['kind'] == 2 else 'uav', b['index']), {})
+            b = dict(b, stride=b.get('stride') or d.get('stride'), counter=b.get('counter') or d.get('counter'))
+        binds.append(b)
+    params = dict(params, binds=binds)
     rdef = build_rdef(params, ptype, major, minor)
     chs = [(t, d) for t, d in chunks(dxbc) if t != b'RDEF']
     return container([(b'RDEF', rdef)] + chs)
