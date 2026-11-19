@@ -4,7 +4,7 @@ Android port of **MOUSE: P.I. For Hire** (Steam app 2416450), modelled on
 `D:\Games\SilksongAndroid`. Test device: Galaxy Z Fold (SM-F976B, Snapdragon
 "canoe", 12 GB RAM, Android 17).
 
-_Last updated: 2026-11-18._
+_Last updated: 2026-11-19._
 
 ---
 
@@ -20,7 +20,8 @@ _Last updated: 2026-11-18._
 | Audio | **Wwise runs** (2026-11-18): real Android engine, the PC SoundBanks load, output streams open on the Fold; not yet listened through in gameplay |
 | Touch controls | **Working** (2026-11-18): on-screen gamepad with drag-to-look, in-game layout editor, menus tappable |
 | Controllers | Work through the game's own gamepad support (checked with a simulated Xbox pad; no real pad tried yet) |
-| Launcher (Steam login / folder pick) | Not started |
+| Saves | **Fixed** (2026-11-19): save slots and checkpoints write and load; PC saves load unchanged |
+| Launcher | **Started** (2026-11-19): Play, Steam sign-in, Steam Cloud save sync; no game download / folder pick yet |
 | On-device build (as Silksong does) | Not started; everything is built on the PC |
 
 ---
@@ -213,6 +214,45 @@ Ported from SilksongAndroid's shell (`TouchControlsView`, `ControlsLayout`, `InG
   per-posture layouts for the folded screen, hiding the status bar (the overlay keeps clear of it instead).
 - Build note: do not export `MSYS_NO_PATHCONV` around `build_game.sh` (it breaks the paths it hands to Python);
   it is only for adb commands.
+
+## 2026-11-19: saves fixed, launcher with Steam Cloud saves
+
+**Saves did not work at all** (profile settings did, save slots never): the game writes slots and
+checkpoints with OdinSerializer, and the PC build of `OdinSerializer.dll` was compiled with
+Reflection.Emit on (`EmitUtilities.CanEmit => true`). Under IL2CPP every slot save died in
+`FormatterEmitter.EnsureRuntimeAssembly` (`DefineDynamicAssembly` -> PlatformNotSupportedException),
+so no `save*.rsf` / `checkpoint*.rsf` was ever written. Two patches switch Odin to its own no-emit
+paths (`get_CanEmit` -> false; `EmitIsIllegalForMember` -> true, which sends every
+`EmitUtilities.Create*` to its reflection fallback). The data format is the same.
+Checked on the Fold: the PC saves list in Load Game with their metadata and load into the level;
+a New Game writes `checkpoint0.rsf` and Load Last Save reads it back; no Odin errors.
+
+Saves live in `Application.persistentDataPath` = `<ext files>/Save/*.rsf` (profile, profile_backup,
+save<N>, checkpoint<N>) and `<ext files>/Local/` (per-machine settings). On Windows:
+`%USERPROFILE%/AppData/LocalLow/Fumi Games/MOUSE/Save` (Steam Auto-Cloud, root 12); in Steam
+Cloud: `%WinAppDataLocalLow%Fumi Games/MOUSE/Save/<name>.rsf`. Windows saves load unchanged.
+
+**Launcher** (`tools/apk/src/dev/mousedroid/launcher`, Java, no Gradle): the app icon now opens
+`LauncherActivity` (process `:launcher`, survives the game's exit) with Play, Steam sign-in and
+Steam Cloud saves. The game activity is unchanged and still startable directly (`deploy.sh`).
+- Sign-in (`LoginActivity`): account name + password (approve in the Steam app, or type an
+  emailed / authenticator code) or a QR code for the Steam app on another device. Only the refresh
+  token is kept, AES-GCM with an Android Keystore key (`TokenStore`).
+- Steam over JavaSteam 1.8.0 (`SteamSession`, `SteamCloud`), ported from SilksongAndroid's Kotlin
+  launcher; file bodies over HttpURLConnection; Steam's zip-wrapped files handled both ways.
+- Sync (`CloudSync`): per account, the launcher remembers each file's SHA-1 at the last agreement.
+  Changed on one side only -> copied (or deleted) the other way; changed on both -> one dialog, keep
+  Steam Cloud or keep this phone for the whole set. Steam's listing carries each file's SHA-1, so
+  comparing downloads nothing. Phone files are copied to `<ext files>/SaveBackups/<time>/` (newest
+  10 kept) before anything overwrites or deletes them. Only `Save/*.rsf` is synced, as on PC.
+- Defaults: sync before Play, upload after the game exits (launcher resumes). "More…": replace the
+  phone's saves with the cloud's, replace the cloud with the phone's, back up now.
+- Log: logcat tag `MouseLauncher` and `<ext files>/launcher.log`.
+- Libraries: `tools/apk/fetch_launcher_deps.sh` stages 39 jars in `.cache/launcher-deps` (copied
+  from SilksongAndroid's Gradle output, else Maven Central); `build_apk.sh` dexes them once into
+  `.cache/launcher-dex/<key>` (APK +30 MB of dex).
+- Verified on the Fold: launcher and sign-in screens, JavaSteam connects and gets a QR challenge.
+  Steam sign-in and a real cloud sync need the owner's account (pending).
 
 ## Known open issues
 

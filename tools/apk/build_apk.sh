@@ -33,16 +33,30 @@ cat > "$W/AndroidManifest.xml" <<EOF
     <application android:label="@string/app_name" android:hasCode="true"
                  android:extractNativeLibs="true" android:largeHeap="true"
                  android:debuggable="true" android:appCategory="game">
+        <!-- The launcher (Play, Steam sign-in, cloud saves) is the app icon. It runs in its own
+             process so it outlives the game, whose process ends when the player quits; it then
+             resumes and uploads the saves. tools/apk/src/dev/mousedroid/launcher -->
+        <activity android:name="dev.mousedroid.launcher.LauncherActivity"
+            android:exported="true" android:process=":launcher"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="dev.mousedroid.launcher.LoginActivity"
+            android:exported="false" android:process=":launcher"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density" />
+        <!-- The game. Exported so tools/deploy.sh can still start it directly. -->
         <activity android:name="dev.mousedroid.shell.MouseActivity"
             android:exported="true" android:launchMode="singleTask"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
             android:screenOrientation="sensorLandscape"
             android:resizeableActivity="true"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <meta-data android:name="unityplayer.UnityActivity" android:value="true" />
         </activity>
     </application>
@@ -60,13 +74,30 @@ EOF
 "$BT/aapt2.exe" link -o "$(win "$W/base.apk")" -I "$(win "$ANDROID_JAR")" \
     --manifest "$(win "$W/AndroidManifest.xml")" -R "$(win "$W/res.zip")" --auto-add-overlay
 
+# The launcher's libraries (JavaSteam + Kotlin/ktor/protobuf, ZXing): tools/apk/fetch_launcher_deps.sh.
+DEPS=${LAUNCHER_DEPS:-"$ROOT/.cache/launcher-deps"}
+[ -f "$DEPS/javasteam-1.8.0.jar" ] || bash "$HERE/fetch_launcher_deps.sh"
+DEP_JARS=("$DEPS"/*.jar)
 CP="$(win "$VAR/Classes/classes.jar");$(win "$ANDROID_JAR")"
+for j in "${DEP_JARS[@]}"; do CP="$CP;$(win "$j")"; done
 "$JDK/javac.exe" --release 17 -nowarn -encoding UTF-8 -cp "$CP" -d "$(win "$W/classes")" \
     "$(win "$AP/Source/com/unity3d/player/UnityPlayerActivity.java")" \
-    $(for f in "$HERE"/src/dev/mousedroid/shell/*.java; do win "$f"; done)
+    $(for f in "$HERE"/src/dev/mousedroid/shell/*.java "$HERE"/src/dev/mousedroid/launcher/*.java; do win "$f"; done)
 "$JDK/jar.exe" --create --file "$(win "$W/activity.jar")" -C "$(win "$W/classes")" .
+# The libraries never change between builds: dexed once, cached by their names and sizes, and
+# merged with the app's own classes (d8 takes dex as input).
+KEY=$(for j in "${DEP_JARS[@]}"; do stat -c '%n %s' "$j"; done | sha256sum | cut -c1-16)
+DEXCACHE="$ROOT/.cache/launcher-dex/$KEY"
+if [ ! -f "$DEXCACHE/.done" ]; then
+    echo "dexing launcher libraries (cached as $KEY)"
+    rm -rf "$ROOT/.cache/launcher-dex"; mkdir -p "$DEXCACHE"
+    "$BT/d8.bat" --release --min-api 29 --lib "$(win "$ANDROID_JAR")" --output "$(win "$DEXCACHE")" \
+        $(for j in "${DEP_JARS[@]}"; do win "$j"; done)
+    touch "$DEXCACHE/.done"
+fi
 "$BT/d8.bat" --min-api 29 --lib "$(win "$ANDROID_JAR")" --output "$(win "$W/dex")" \
-    "$(win "$W/activity.jar")" "$(win "$VAR/Classes/classes.jar")"
+    "$(win "$W/activity.jar")" "$(win "$VAR/Classes/classes.jar")" \
+    $(for d in "$DEXCACHE"/classes*.dex; do win "$d"; done)
 
 cp "$VAR/Libs/arm64-v8a/libmain.so" "$VAR/Libs/arm64-v8a/libunity.so" "$W/lib/arm64-v8a/"
 "$NDK_BIN/llvm-strip.exe" --strip-unneeded -o "$(win "$W/lib/arm64-v8a/libil2cpp.so")" "$(win "$LIBIL2CPP")"

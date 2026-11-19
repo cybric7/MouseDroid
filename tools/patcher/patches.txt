@@ -36,3 +36,12 @@ AK.Wwise.Unity.API.dll      AkCommonUserSettings                         GetPlug
 AK.Wwise.Unity.API.dll      AkUnitySoundEngine                           StringFromIntPtrOSString                   forward:StringFromIntPtrString
 # Sets uMaxSystemAudioObjects, a Windows-only field.
 AK.Wwise.Unity.API.dll      AkWindowsSettings/PlatformAdvancedSettings   CopyTo                                     void
+
+# ── Saves: OdinSerializer (save slots, checkpoints) ──
+# The PC build was compiled with Reflection.Emit enabled (CanEmit => true); IL2CPP cannot emit,
+# so every slot save died in FormatterEmitter.EnsureRuntimeAssembly (DefineDynamicAssembly ->
+# PlatformNotSupportedException) and no save*.rsf / checkpoint*.rsf was ever written. Odin's own
+# no-emit paths (reflection formatters, weak fallbacks) produce the same data as the emitted ones.
+OdinSerializer.dll          OdinSerializer.Utilities.EmitUtilities       get_CanEmit                                bool:false
+# Every EmitUtilities.Create* helper falls back to reflection when this says so.
+OdinSerializer.dll          OdinSerializer.Utilities.EmitUtilities       EmitIsIllegalForMember                     bool:true
