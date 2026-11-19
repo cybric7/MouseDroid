@@ -30,6 +30,8 @@
 //   * redirect <Type::method> <assembly> <Type::method>
 //       every call to the first method, in every assembly, calls the second
 //       (a static method in our own assembly) instead.
+//       If the second has overloads, each call takes the one with its own
+//       parameter types.
 //
 // Every rule must apply at least once (a `redirect` rule anywhere, the others
 // exactly once); anything else stops the build, because a patch that silently
@@ -187,7 +189,9 @@ foreach (var r in rules.Where(r => r[0] == "*" && r[1] == "redirect"))
     var from = r[2]; // Type::method
     var target = Load(r[3]);
     var (tType, tMethod) = (r[4].Split("::")[0], r[4].Split("::")[1]);
-    var to = target.MainModule.GetType(tType)?.Methods.FirstOrDefault(x => x.Name == tMethod);
+    // Overloads: each call goes to the target overload with the same parameter types.
+    var tos = target.MainModule.GetType(tType)?.Methods.Where(x => x.Name == tMethod).ToList();
+    var to = tos?.FirstOrDefault();
     if (to == null) { Console.Error.WriteLine($"  x redirect target {r[4]} not found"); failed++; continue; }
     int hits = 0;
     foreach (var f in Directory.GetFiles(dir, "*.dll"))
@@ -208,8 +212,15 @@ foreach (var r in rules.Where(r => r[0] == "*" && r[1] == "redirect"))
                     if ((i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt) && i.Operand is MethodReference mr
                         && $"{mr.DeclaringType.FullName}::{mr.Name}" == from)
                     {
+                        var pick = to;
+                        if (tos.Count > 1)
+                        {
+                            var sig = string.Join(",", mr.Parameters.Select(x => x.ParameterType.FullName));
+                            pick = tos.FirstOrDefault(x => string.Join(",", x.Parameters.Select(y => y.ParameterType.FullName)) == sig);
+                            if (pick == null) { Console.Error.WriteLine($"  x redirect {from}({sig}) in {name}: no such overload of {r[4]}"); failed++; continue; }
+                        }
                         i.OpCode = OpCodes.Call;
-                        i.Operand = asm.MainModule.ImportReference(to);
+                        i.Operand = asm.MainModule.ImportReference(pick);
                         here++;
                     }
         if (here > 0) { dirty.Add(name); hits += here; Console.WriteLine($"  + {name}: {here} call(s) {from} -> {r[4]}"); }

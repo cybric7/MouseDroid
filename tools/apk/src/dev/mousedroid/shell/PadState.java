@@ -22,6 +22,8 @@ import java.nio.ByteOrder;
 //   36  int    one bit per button, flipped each time the button goes down. A
 //              tap can begin and end between two frames of the game; the
 //              flipped bit is how the game still sees it.
+//   40  int    width, height of the player's view in pixels: the screen the game
+//              is shown on, whatever resolution it renders at (ScreenCompat.cs)
 //
 // Written from the UI thread only, read from Unity's.
 public final class PadState
@@ -67,6 +69,13 @@ public final class PadState
         lookY += dy * 256.0;
         buf.putInt(20, (int) (long) lookX);
         buf.putInt(24, (int) (long) lookY);
+    }
+
+    /** The size of the player's view, in pixels. */
+    static void view(int width, int height)
+    {
+        buf.putInt(40, width);
+        buf.putInt(44, height);
     }
 
     static void sensitivity(float degreesPerPixel) { buf.putFloat(28, degreesPerPixel); }

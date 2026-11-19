@@ -28,6 +28,7 @@ namespace MouseDroid
         const int LeftTriggerBit = 14, RightTriggerBit = 15;
 
         static int* _buf;
+        static bool _noBuf;
         static Gamepad _pad;
         static GamepadState _sent;
         static int _lookX, _lookY;
@@ -37,14 +38,30 @@ namespace MouseDroid
         static uint _presses, _tapped;  // press flips seen; buttons tapped and let go within a frame
         static int _tapFrame;
 
-        public static void Boot()
+        // The memory shared with the shell (PadState.java), fetched on first use: the game
+        // asks about the screen (ScreenCompat) before Boot runs. Null if there is no shell.
+        internal static int* Buffer()
         {
+            if (_buf != null || _noBuf) return _buf;
             try
             {
                 using (var c = new AndroidJavaClass("dev.mousedroid.shell.PadState"))
                 using (var b = c.CallStatic<AndroidJavaObject>("buffer"))
                     _buf = (int*)AndroidJNI.GetDirectBufferAddress(b.GetRawObject());
-                if (_buf == null) throw new Exception("no buffer address");
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[MouseDroid] pad: no shared state: " + e);
+            }
+            _noBuf = _buf == null;
+            return _buf;
+        }
+
+        public static void Boot()
+        {
+            try
+            {
+                if (Buffer() == null) throw new Exception("no buffer address");
                 _lookX = _buf[5]; _lookY = _buf[6];
                 _presses = (uint)_buf[9];
                 InputSystem.onBeforeUpdate += Tick;

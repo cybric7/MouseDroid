@@ -280,6 +280,28 @@ renderers near the camera or UI graphics, with materials, keywords and every pro
 - `tools/tap.sh x y [ms]` taps only while the game has focus; `build_game.sh` now stops when the
   compat library fails to compile (it used to continue with the old one).
 
+## 2026-11-19: full screen, and a Resolution setting that fits the phone
+
+- **Status bar over the game.** Unity's player only hides the status bar when the APK's manifest
+  says `unity.launch-fullscreen` (application meta-data); ours did not, so the player kept showing
+  it. Added, and `MouseActivity.fullScreen()` hides the system bars itself (immersive, bars come
+  back for a moment on an edge swipe), again on focus/resume and whenever the bars turn up.
+- **Resolution / Window Mode** (`tools/compat/ScreenCompat.cs`, `redirect` rules in `patches.txt`).
+  The game listed 16:9 desktop sizes, which Android stretches over the screen, and a window mode
+  other than full screen brought the system bars back. Its `Screen` calls now go to ScreenCompat:
+  the list is the screen's own shape at 40-100 % (Fold: 1002 x 902 ... 2504 x 2256), any other
+  requested size maps to the entry with the nearest pixel count, the real mode is always full
+  screen, and Window Mode is only remembered. The chosen scale is applied again when the screen
+  size changes (fold / unfold) - not tested, the phone was not folded.
+- The shell reports the real screen size to the game (`PadState` offset 40: the player view's size).
+- Patcher: a `redirect` target may have overloads (matched by parameter types).
+  `UnityEngine.Device.Screen.mainWindowDisplayInfo` is redirected as well: it was what left
+  Window Mode stuck on "Loading...".
+- `IsUltraWide` is patched to false (every phone is wider than 16:9, and the game refuses such
+  sizes unless ultrawide support is on); `AppendStandardResolutionsWithinBounds` is emptied.
+- Checked on the Fold (unfolded): no status bar at title, menu and settings; list shown; applying
+  1002 x 902 changed the surface buffer (GPU 60 % -> 31 %), declining the confirmation restored it.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.

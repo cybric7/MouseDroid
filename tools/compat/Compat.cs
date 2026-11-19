@@ -14,8 +14,7 @@ namespace MouseDroid
         public static DisplayInfo MainWindowDisplayInfo()
         {
             var r = Screen.currentResolution;
-            int w = r.width > 0 ? r.width : Screen.width;
-            int h = r.height > 0 ? r.height : Screen.height;
+            ScreenCompat.ScreenSize(out int w, out int h);
             var d = new DisplayInfo();
             d.width = w;
             d.height = h;

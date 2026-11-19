@@ -10,6 +10,21 @@ ModificationDetection.dll   ModificationDetection.DllValidateOnLoad      Validat
 Mouse.dll                   InputManager                                 Awake                                      binding */<Button> <Gamepad>/<Button>,<Keyboard>/anyKey,<Mouse>/<Button>
 # Screen.mainWindowDisplayInfo throws outside desktop standalone; answer with the phone's screen.
 *  redirect  UnityEngine.Screen::get_mainWindowDisplayInfo  MouseDroid.Compat.dll  MouseDroid.Compat::MainWindowDisplayInfo
+*  redirect  UnityEngine.Device.Screen::get_mainWindowDisplayInfo  MouseDroid.Compat.dll  MouseDroid.Compat::MainWindowDisplayInfo
+# ── Resolution and window mode (tools/compat/ScreenCompat.cs) ──
+# Always full screen (any other window mode brings Android's status bar back over the game), and
+# the Resolution setting lists the phone's own screen at several scales instead of desktop sizes.
+*  redirect  UnityEngine.Screen::SetResolution       MouseDroid.Compat.dll  MouseDroid.ScreenCompat::SetResolution
+*  redirect  UnityEngine.Screen::get_resolutions     MouseDroid.Compat.dll  MouseDroid.ScreenCompat::Resolutions
+*  redirect  UnityEngine.Screen::get_currentResolution  MouseDroid.Compat.dll  MouseDroid.ScreenCompat::CurrentResolution
+*  redirect  UnityEngine.Screen::get_fullScreenMode  MouseDroid.Compat.dll  MouseDroid.ScreenCompat::GetFullScreenMode
+*  redirect  UnityEngine.Screen::set_fullScreenMode  MouseDroid.Compat.dll  MouseDroid.ScreenCompat::SetFullScreenMode
+*  redirect  UnityEngine.Screen::get_fullScreen      MouseDroid.Compat.dll  MouseDroid.ScreenCompat::GetFullScreen
+# The 16:9 desktop sizes the game adds to the list would be stretched over a screen of another shape.
+Mouse.dll                   MouseSettings.Utility.DisplayUtility         AppendStandardResolutionsWithinBounds      void
+# "Ultrawide" (wider than 16:9) is every phone. Unless the player enables ultrawide support the game
+# drops such sizes from the list and refuses to apply them; here the screen's shape is not a choice.
+Mouse.dll                   MouseSettings.Utility.DisplayUtility         IsUltraWide                                bool:false
 # ── On-screen controls (tools/compat/Pad.cs) ──
 # Touch look: ApplyGyro is an empty method the game calls right after it has scaled stick / mouse
 # look into degrees; finger travel is added there, scaled by the game's zoom multiplier.

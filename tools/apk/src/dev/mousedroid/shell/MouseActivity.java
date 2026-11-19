@@ -1,6 +1,7 @@
 package dev.mousedroid.shell;
 
 import android.content.pm.ApplicationInfo;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
@@ -9,6 +10,10 @@ import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import java.io.File;
@@ -48,6 +53,22 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
         Diag.start(getExternalFilesDir(null));
         stageData();
         super.onCreate(savedInstanceState);
+        fullScreen();
+        // Unity's player shows the status bar again by itself (it hides only the navigation
+        // bar when the game goes full screen). Whenever the bar turns up for good, put it
+        // away again; a bar the player swiped in is transient and is not reported here.
+        if (Build.VERSION.SDK_INT >= 30)
+        {
+            getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) ->
+            {
+                if (insets.isVisible(WindowInsets.Type.statusBars())
+                    || insets.isVisible(WindowInsets.Type.navigationBars())) v.post(this::fullScreen);
+                return v.onApplyWindowInsets(insets);
+            });
+        }
+        // The game is told the real size of its screen (PadState, ScreenCompat.cs).
+        mUnityPlayer.getFrameLayout().addOnLayoutChangeListener(
+            (v, l, t, r, b, ol, ot, or, ob) -> PadState.view(r - l, b - t));
         // <external files>/controls/off: no on-screen controls at all.
         if (!new File(ControlsLayout.dir(this), "off").exists()) addControls();
     }
@@ -55,7 +76,7 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
     private void addControls()
     {
         overlay = new FrameLayout(this);
-        // Keep clear of the status bar and the camera cut-out, where a button could not be touched.
+        // Keep clear of the camera cut-out, where a button could not be touched.
         overlay.setFitsSystemWindows(true);
         controls = new TouchControlsView(this);
         controls.setKeySink(this::injectKey);
@@ -85,6 +106,43 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
         addContentView(overlay, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         loadControls();
+    }
+
+    // The whole screen, cut-out included, with no status or navigation bar. A swipe from
+    // the edge shows the bars for a moment, over the game; they leave by themselves.
+    // Asked for again whenever the window is back in front: a dialog, the notification
+    // shade or another app in between can leave the bars showing.
+    private void fullScreen()
+    {
+        Window w = getWindow();
+        WindowManager.LayoutParams lp = w.getAttributes();
+        lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+            ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        w.setAttributes(lp);
+        if (Build.VERSION.SDK_INT >= 30)
+        {
+            w.setDecorFitsSystemWindows(false);
+            WindowInsetsController c = w.getInsetsController();
+            if (c != null)
+            {
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(WindowInsets.Type.systemBars());
+            }
+        }
+        else
+        {
+            w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus)
+    {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) fullScreen();
     }
 
     /** The saved layout, re-read. */
@@ -163,6 +221,7 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
     {
         resumed = true;
         super.onResume();
+        fullScreen();
     }
 
     @Override protected void onPause()
