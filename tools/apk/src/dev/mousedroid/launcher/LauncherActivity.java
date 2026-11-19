@@ -26,7 +26,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * The app's front door: Play, Steam sign-in and Steam Cloud saves.
+ * The app's front door: Play, Steam sign-in, Steam Cloud saves, and the settings the game reads
+ * when it starts (half-folded mode, frame generation).
  *
  * Runs in its own process (":launcher") so it survives the game, which ends its process when the
  * player quits; the launcher then resumes and uploads what the game saved. The game activity
@@ -36,7 +37,7 @@ import java.util.concurrent.Executors;
 public class LauncherActivity extends Activity
 {
     private static final String GAME_ACTIVITY = "dev.mousedroid.shell.MouseActivity";
-    private static final int REQ_LOGIN = 1;
+    private static final int REQ_LOGIN = 1, REQ_LOSSLESS_DLL = 2;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -49,6 +50,7 @@ public class LauncherActivity extends Activity
     private CheckBox syncBefore, uploadAfter;
     private final ArrayDeque<String> logLines = new ArrayDeque<>();
     private boolean busy, returningFromGame;
+    private FrameGenCard frameGen;
 
     @Override protected void onCreate(Bundle b)
     {
@@ -151,6 +153,11 @@ public class LauncherActivity extends Activity
         fold.addView(Ui.text(this, "Hold the phone half open like a laptop: the game takes the half above"
             + " the fold, the on-screen controls the half below it.", 14, Ui.DIM, false));
 
+        // Lossless Scaling frame generation, on the player's own Lossless.dll. Read by the game
+        // when it starts (shell/FrameGen).
+        frameGen = new FrameGenCard(this, prefs, REQ_LOSSLESS_DLL);
+        root.addView(frameGen.build(), Ui.matchWrap(this, 16));
+
         // log
         LinearLayout logCard = Ui.card(this);
         root.addView(logCard, Ui.matchWrap(this, 16));
@@ -192,6 +199,7 @@ public class LauncherActivity extends Activity
         Ui.enable(syncBefore, c != null);
         Ui.enable(uploadAfter, c != null);
         busyBar.setVisibility(busy ? View.VISIBLE : View.GONE);
+        if (frameGen != null) frameGen.refresh();   // "Last run" changes while the game plays
     }
 
     private String describeLocalSaves()
@@ -245,6 +253,7 @@ public class LauncherActivity extends Activity
     @Override protected void onActivityResult(int req, int res, Intent data)
     {
         super.onActivityResult(req, res, data);
+        if (req == REQ_LOSSLESS_DLL) { frameGen.onPicked(res, data); return; }
         if (req == REQ_LOGIN && res == RESULT_OK)
         {
             refresh();

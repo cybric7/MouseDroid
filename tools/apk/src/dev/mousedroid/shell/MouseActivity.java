@@ -62,6 +62,8 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
     {
         Diag.start(getExternalFilesDir(null));
         stageData();
+        // Lossless Scaling frame generation, when the launcher has it on (before the engine loads).
+        FrameGen.start(this);
         super.onCreate(savedInstanceState);
         fullScreen();
         // Unity's player shows the status bar again by itself (it hides only the navigation

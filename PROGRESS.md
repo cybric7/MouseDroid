@@ -354,6 +354,57 @@ on-screen controls the part below it. Opened flat, the game has the whole screen
   dragging under the fold, back to flat. Not checked: the editor while half folded, the launcher box,
   a real fold by hand.
 
+## 2026-11-19 (later still): Lossless Scaling frame generation
+
+Shows 2, 3 or 4 frames for every frame the game renders. Modelled on `D:\Games\Bloodborne-Android`
+(`docs/ANDROID_LSFG.md` there): the same engine, and the same rule that Lossless Scaling itself is
+never in the APK.
+
+- **Lossless.dll is the player's own.** The launcher's "Frame generation" card has "Choose
+  Lossless.dll…" (the system file picker); the file is checked (a Windows DLL, at most 64 MB) and
+  copied to `<files>/framegen/Lossless.dll` (private storage). "Remove" deletes that copy. There is
+  no Steam download of it here (Bloodborne has one); only the picker.
+- **Settings** (launcher prefs, read when the game starts): `fg_multiplier` 0/2/3/4, `fg_flow`
+  25-100, `fg_performance`, `fg_fp16`. Off by default. A change needs a restart of the game
+  (Bloodborne applies them live; not done here).
+- **Engine**: Bloodframe, `libbloodframe.so` (github.com/ducvd89/bloodframe, MIT, lsfg-vk 1.0 by
+  PancakeTAS via GameNative's fork), built by `tools/framegen/build_framegen.sh` at the commit
+  Bloodborne pins (50d1e31); source and build tree are in `.cache`. It reads the shaders out of
+  Lossless.dll at run time. Its licence ships in the APK (`assets/licenses`).
+- **Host side**: `tools/framegen/mousefg.cpp` -> `libmousefg.so`. Bloodborne calls the engine from
+  its own renderer; Unity's is closed, so this gets in between:
+  - `FrameGen.start` (before `super.onCreate`) loads libunity.so early and patches the `dlsym`
+    slot of its GOT. Unity takes Vulkan from libvulkan.so with dlsym, and asks for functions
+    through `vkGetInstanceProcAddr` / `vkGetDeviceProcAddr` as well: all three hand out the wrappers.
+  - device creation adds the AHardwareBuffer and sync-file extensions; swapchain creation adds
+    images (`+ 2*(multiplier-1) + 1`), transfer usage, and forces FIFO.
+  - `vkQueuePresentKHR`: the frame is copied into one of two shared AHardwareBuffers, the engine
+    generates on its own VkDevice, each generated frame is copied into a swapchain image of its
+    own, and a pacer thread presents them and then the real frame, evenly spaced, each generated
+    frame when the GPU has it. Queue access is serialised with Unity's (submit / wait-idle hooks).
+  - RGBA8 swapchains (this game: format 43, sRGB) are copied byte for byte, so the engine sees
+    the gamma-encoded picture; any other format would go through RGBA16F with a blit (not exercised).
+- **Traps found on the Fold**:
+  - Unity makes a Vulkan instance to look at the GPU, destroys it and makes another: a kept
+    handle of the first crashes inside the loader.
+  - Android fails an acquire beyond the swapchain's limit of images that are out at once
+    ("attempting to exceed the max dequeued buffer count") instead of waiting, and Unity then
+    crashes in `OnscreenSwapChain::AcquireNextImage`. Every acquire (Unity's is hooked too) waits
+    until the pacer has given enough images back.
+- **Measured on the Fold** (Adreno, system driver, FP16 shaders from the dll, 2504 x 2256):
+  title screen 30 -> 30 + 30 (2x) and 30 + 90 (4x, a frame every 8.3 ms); in the first level
+  ~23 + 23 (2x) with the GPU at 100 %. Off: nothing is loaded or hooked. A screen recording in the
+  level had ~49 different frames a second, and the in-between frames looked right (the usual
+  ghosting on fast motion). Leaving the game and coming back works (the context is kept).
+- **Log**: tag `MouseFG` (state, and every 5 s the real / generated rates and the spacing of the
+  frames); `bb_lsfg` is the engine. The launcher shows the last run's line (`<files>/framegen/status`).
+- **Test tool**: `tools/ui.sh` lists what is on the phone's screen as text and taps a view by its
+  text (launcher, file picker).
+- Not checked: 3x; the quality model and FP32; a fold / unfold while it runs; a picked file that is
+  not a DLL; "Remove"; other phones (Mali, older Adreno). There is no FPS limit matched to the
+  screen: at ~23 FPS the 46 frames a second do not divide 120 Hz evenly, and the game's real rate
+  drops a little (30 -> ~28 on the title screen) because the engine shares the GPU.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.

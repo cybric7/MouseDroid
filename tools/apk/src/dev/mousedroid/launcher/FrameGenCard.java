@@ -1,0 +1,265 @@
+package dev.mousedroid.launcher;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import dev.mousedroid.shell.FrameGen;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Locale;
+
+/**
+ * The launcher's "Frame generation" card: Lossless Scaling frame generation (shell/FrameGen).
+ *
+ * Lossless Scaling is not part of this app. The player owns it (Steam, app 993090) and chooses its
+ * Lossless.dll with the system file picker; the file is copied into the app's private storage and
+ * used from there. The settings take effect the next time the game starts.
+ */
+final class FrameGenCard
+{
+    private static final int[] MULTIPLIERS = { 0, 2, 3, 4 };
+    private static final String[] NAMES = { "Off", "2×", "3×", "4×" };
+
+    private final Activity activity;
+    private final SharedPreferences prefs;
+    private final int requestCode;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    private TextView dllLine, flowLabel, lastRun, hint;
+    private Button choose, remove;
+    private final Button[] modes = new Button[MULTIPLIERS.length];
+    private SeekBar flow;
+    private CheckBox performance, fp16;
+
+    /** @param requestCode the activity's request code for the file picker (see onPicked). */
+    FrameGenCard(Activity activity, SharedPreferences prefs, int requestCode)
+    {
+        this.activity = activity;
+        this.prefs = prefs;
+        this.requestCode = requestCode;
+    }
+
+    LinearLayout build()
+    {
+        LinearLayout card = Ui.card(activity);
+        card.addView(Ui.text(activity, "Frame generation", 18, Ui.TEXT, true));
+        card.addView(Ui.text(activity, "Lossless Scaling frame generation: shows 2 to 4 frames for every frame the game"
+            + " renders, for smoother motion. It needs Lossless.dll from your own copy of Lossless Scaling (Steam):"
+            + " on a PC it is in steamapps/common/Lossless Scaling. Copy it to this phone and choose it here.",
+            14, Ui.DIM, false), Ui.matchWrap(activity, 4));
+
+        dllLine = Ui.text(activity, "", 14, Ui.TEXT, false);
+        card.addView(dllLine, Ui.matchWrap(activity, 10));
+        LinearLayout files = Ui.row(activity);
+        choose = Ui.button(activity, "Choose Lossless.dll…", false);
+        choose.setOnClickListener(v -> pick());
+        files.addView(choose, Ui.weight(activity, 0));
+        remove = Ui.button(activity, "Remove", false);
+        remove.setOnClickListener(v -> confirmRemove());
+        files.addView(remove, Ui.weight(activity, 8));
+        card.addView(files, Ui.matchWrap(activity, 8));
+
+        LinearLayout row = Ui.row(activity);
+        for (int i = 0; i < MULTIPLIERS.length; i++)
+        {
+            final int multiplier = MULTIPLIERS[i];
+            modes[i] = Ui.button(activity, NAMES[i], false);
+            modes[i].setOnClickListener(v ->
+            {
+                prefs.edit().putInt(FrameGen.KEY_MULTIPLIER, multiplier).apply();
+                refresh();
+            });
+            row.addView(modes[i], Ui.weight(activity, i == 0 ? 0 : 8));
+        }
+        card.addView(row, Ui.matchWrap(activity, 14));
+        hint = Ui.text(activity, "", 14, Ui.ACCENT, false);
+        card.addView(hint, Ui.matchWrap(activity, 6));
+
+        flowLabel = Ui.text(activity, "", 14, Ui.TEXT, false);
+        card.addView(flowLabel, Ui.matchWrap(activity, 10));
+        flow = new SeekBar(activity);
+        flow.setMax(15); // 0.25 .. 1.00 in steps of 0.05
+        flow.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
+        flow.setThumbTintList(ColorStateList.valueOf(Ui.ACCENT));
+        flow.setProgress((clampFlow(prefs.getInt(FrameGen.KEY_FLOW, 75)) - 25) / 5);
+        flow.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener()
+        {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean user)
+            {
+                if (user) prefs.edit().putInt(FrameGen.KEY_FLOW, 25 + progress * 5).apply();
+                showFlow();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        card.addView(flow, Ui.matchWrap(activity, 2));
+
+        performance = check("Performance mode (the lighter model, recommended)", FrameGen.KEY_PERFORMANCE);
+        card.addView(performance, Ui.matchWrap(activity, 6));
+        fp16 = check("Half precision, FP16 (faster, recommended)", FrameGen.KEY_FP16);
+        card.addView(fp16);
+
+        card.addView(Ui.text(activity, "Works best when the game already runs at 30 FPS or more, and adds a little"
+            + " input lag. Changes apply the next time the game starts. The engine is Bloodframe, based on lsfg-vk"
+            + " 1.0 by PancakeTAS (MIT).", 13, Ui.DIM, false), Ui.matchWrap(activity, 8));
+        lastRun = Ui.text(activity, "", 13, Ui.DIM, false);
+        card.addView(lastRun, Ui.matchWrap(activity, 6));
+        refresh();
+        return card;
+    }
+
+    private static int clampFlow(int percent) { return Math.max(25, Math.min(100, percent)); }
+
+    private CheckBox check(String label, String key)
+    {
+        CheckBox c = new CheckBox(activity);
+        c.setText(label);
+        c.setTextColor(Ui.TEXT);
+        c.setButtonTintList(ColorStateList.valueOf(Ui.ACCENT));
+        c.setChecked(prefs.getBoolean(key, true));
+        c.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(key, on).apply());
+        return c;
+    }
+
+    private void showFlow()
+    {
+        flowLabel.setText(String.format(Locale.ROOT, "Flow scale: %.2f (lower is faster, the motion is coarser)",
+            (25 + flow.getProgress() * 5) / 100f));
+    }
+
+    /** Everything on the card from what is stored; also when the launcher comes back to the front. */
+    void refresh()
+    {
+        if (dllLine == null) return;
+        File dll = FrameGen.dll(activity);
+        boolean has = FrameGen.hasDll(activity);
+        dllLine.setText(has
+            ? String.format(Locale.ROOT, "Lossless.dll: ready (%.1f MB)", dll.length() / 1048576f)
+            : "Lossless.dll: not chosen yet");
+        choose.setText(has ? "Choose another…" : "Choose Lossless.dll…");
+        Ui.enable(remove, has);
+
+        int multiplier = prefs.getInt(FrameGen.KEY_MULTIPLIER, 0);
+        for (int i = 0; i < modes.length; i++)
+        {
+            boolean on = MULTIPLIERS[i] == multiplier;
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(Ui.dp(activity, 10));
+            bg.setColor(on ? Ui.ACCENT : 0xFF2C2C2C);
+            modes[i].setBackground(bg);
+            modes[i].setTextColor(on ? Ui.ACCENT_TEXT : Ui.TEXT);
+        }
+        boolean on = multiplier >= 2;
+        hint.setText(on && !has ? "Stays off until you choose Lossless.dll." : "");
+        hint.setVisibility(on && !has ? TextView.VISIBLE : TextView.GONE);
+        Ui.enable(flow, on);
+        Ui.enable(flowLabel, on);
+        Ui.enable(performance, on);
+        Ui.enable(fp16, on);
+        showFlow();
+
+        String last = null;
+        try
+        {
+            File status = FrameGen.statusFile(activity);
+            if (status.isFile()) last = new String(Files.readAllBytes(status.toPath()), StandardCharsets.UTF_8).trim();
+        }
+        catch (Exception ignored) { }
+        lastRun.setText(last == null || last.isEmpty() ? "" : "Last run: " + last);
+        lastRun.setVisibility(last == null || last.isEmpty() ? TextView.GONE : TextView.VISIBLE);
+    }
+
+    // ── Lossless.dll ───────────────────────────────────────────────────────────────────────
+
+    private void pick()
+    {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        try { activity.startActivityForResult(pick, requestCode); }
+        catch (Exception e) { LauncherLog.log("No file picker on this device", e); }
+    }
+
+    /** The activity's onActivityResult for [requestCode]. */
+    void onPicked(int result, Intent data)
+    {
+        if (result != Activity.RESULT_OK || data == null || data.getData() == null) return;
+        final Uri source = data.getData();
+        dllLine.setText("Lossless.dll: copying…");
+        Thread copy = new Thread(() ->
+        {
+            final String problem = copy(source);
+            main.post(() ->
+            {
+                if (activity.isDestroyed()) return;
+                LauncherLog.log(problem == null ? "Lossless.dll is ready" : "Lossless.dll not saved: " + problem);
+                if (problem != null)
+                    new AlertDialog.Builder(activity).setTitle("That file was not used").setMessage(problem)
+                        .setPositiveButton("OK", null).show();
+                refresh();
+            });
+        }, "Lossless-dll");
+        copy.setDaemon(true);
+        copy.start();
+    }
+
+    /** Copies the chosen file into the app's storage when it is a Windows DLL. Null, or what is wrong with it. */
+    private String copy(Uri source)
+    {
+        File target = FrameGen.dll(activity), part = new File(target.getPath() + ".part");
+        try (InputStream in = activity.getContentResolver().openInputStream(source);
+             FileOutputStream out = new FileOutputStream(part))
+        {
+            if (in == null) throw new IOException("The file could not be opened.");
+            byte[] buffer = new byte[65536];
+            long total = 0;
+            int count;
+            while ((count = in.read(buffer)) > 0)
+            {
+                total += count;
+                if (total > FrameGen.MAX_DLL_BYTES) throw new IOException("The file is too large to be Lossless.dll.");
+                out.write(buffer, 0, count);
+            }
+            out.getFD().sync();
+            if (total == 0) throw new IOException("The file is empty.");
+            if (!FrameGen.isPeFile(part)) throw new IOException("That is not a Windows DLL. Choose Lossless.dll from"
+                + " the Lossless Scaling folder (steamapps/common/Lossless Scaling on a PC).");
+            if (!part.renameTo(target)) throw new IOException("Lossless.dll could not be saved.");
+            return null;
+        }
+        catch (Exception e)
+        {
+            part.delete();
+            return e.getMessage() != null ? e.getMessage() : e.toString();
+        }
+    }
+
+    private void confirmRemove()
+    {
+        new AlertDialog.Builder(activity).setTitle("Remove Lossless.dll?")
+            .setMessage("The copy in this app is deleted; frame generation stays off until you choose the file again."
+                + " Your own file is not touched.")
+            .setPositiveButton("Remove", (d, w) ->
+            {
+                FrameGen.dll(activity).delete();
+                LauncherLog.log("Lossless.dll removed");
+                refresh();
+            })
+            .setNegativeButton("Cancel", null).show();
+    }
+}

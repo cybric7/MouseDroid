@@ -76,9 +76,12 @@ cat > "$W/res/values/strings.xml" <<EOF
 </resources>
 EOF
 
+# Licences of what is built into the APK (the frame generation engine is MIT).
+mkdir -p "$W/assets/licenses"
+cp "$ROOT/tools/framegen/bloodframe-LICENSE.md" "$W/assets/licenses/"
 "$BT/aapt2.exe" compile -o "$(win "$W/res.zip")" --dir "$(win "$W/res")"
 "$BT/aapt2.exe" link -o "$(win "$W/base.apk")" -I "$(win "$ANDROID_JAR")" \
-    --manifest "$(win "$W/AndroidManifest.xml")" -R "$(win "$W/res.zip")" --auto-add-overlay
+    --manifest "$(win "$W/AndroidManifest.xml")" -R "$(win "$W/res.zip")" -A "$(win "$W/assets")" --auto-add-overlay
 
 # The launcher's libraries (JavaSteam + Kotlin/ktor/protobuf, ZXing): tools/apk/fetch_launcher_deps.sh.
 DEPS=${LAUNCHER_DEPS:-"$ROOT/.cache/launcher-deps"}
@@ -118,6 +121,10 @@ else
     echo "NO-WWISE: no Wwise Android library at $WWISE: the game will have no sound" >&2
 fi
 "$NDK_BIN/clang.exe" --target=aarch64-linux-android29 -shared -fPIC -O2 -fno-omit-frame-pointer     -Wl,-z,max-page-size=16384 -o "$(win "$W/lib/arm64-v8a/libmousediag.so")" "$(win "$HERE/diag/mousediag.c")" -llog
+
+# Lossless Scaling frame generation: the engine and this port's side of it (tools/framegen).
+# No Lossless Scaling code or shaders: those come from the Lossless.dll the player picks.
+bash "$ROOT/tools/framegen/build_framegen.sh" "$W/lib/arm64-v8a" | tail -2
 
 cp "$W/base.apk" "$W/unsigned.apk"
 ( cd "$W" && "$JDK/jar.exe" --update --no-compress --file unsigned.apk -C dex . lib )
