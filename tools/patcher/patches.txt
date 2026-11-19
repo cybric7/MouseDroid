@@ -25,6 +25,10 @@ Mouse.dll                   MouseSettings.Utility.DisplayUtility         AppendS
 # "Ultrawide" (wider than 16:9) is every phone. Unless the player enables ultrawide support the game
 # drops such sizes from the list and refuses to apply them; here the screen's shape is not a choice.
 Mouse.dll                   MouseSettings.Utility.DisplayUtility         IsUltraWide                                bool:false
+# ── UI on screens narrower than 16:9 (tools/compat/UiFit.cs) ──
+# The game scales its canvases with the screen's height, which pushes the gun, the notebook and the
+# HUD corners off a squarish screen; narrower than a canvas' reference shape, scale with the width.
+*  redirect  UnityEngine.UI.CanvasScaler::set_matchWidthOrHeight  MouseDroid.Compat.dll  MouseDroid.UiFit::SetMatch
 # ── On-screen controls (tools/compat/Pad.cs) ──
 # Touch look: ApplyGyro is an empty method the game calls right after it has scaled stick / mouse
 # look into degrees; finger travel is added there, scaled by the game's zoom multiplier.

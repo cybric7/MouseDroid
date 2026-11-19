@@ -312,6 +312,15 @@ renderers near the camera or UI graphics, with materials, keywords and every pro
   changing Graphics Preset keeps the position. Side effect: the game's pen cursor is drawn where
   the finger last was.
 
+- **UI pushed off a squarish screen** (gun, pause notebook, compass, HUD corners): the canvases are
+  16:9 layouts scaled with the screen's height, so on anything narrower they are narrower than
+  their layout. `tools/compat/UiFit.cs`: a canvas whose reference shape is wider than the screen
+  scales with the width instead (decided per canvas, four times a second, hidden canvases too;
+  the game's own writes of `matchWidthOrHeight` are redirected). Screens 16:9 or wider keep the
+  game's values. The gun's canvas (`GUI_WeaponController/Base`) is also moved down so the arm
+  still leaves through the bottom edge. Cost: on the unfolded Fold the UI and the gun are about
+  78 % of their former size. Checked: title, main menu, gameplay HUD, pause notebook.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.
