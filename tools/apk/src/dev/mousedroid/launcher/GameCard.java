@@ -3,12 +3,9 @@ package dev.mousedroid.launcher;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.net.Uri;
-import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -241,36 +238,26 @@ final class GameCard
 
     private void onChoose()
     {
-        // The game is read as plain files, wherever the player put them: that is the "all files"
-        // permission (the folder picker alone would only give slow, per-file access).
-        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager())
+        // The game is read as plain files, wherever the player put them (several GB, and by
+        // native code too): the storage permission. The folder picker is only how the folder
+        // is pointed at.
+        if (activity.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED)
         {
-            new AlertDialog.Builder(activity).setTitle("Allow access to the folder")
-                .setMessage("To read the game from a folder you copied onto this phone, allow this app to access"
-                    + " files on the next screen, then come back. The game's files are only read, never changed.")
-                .setPositiveButton("Continue", (d, w) ->
-                {
-                    try
-                    {
-                        activity.startActivityForResult(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                            Uri.parse("package:" + activity.getPackageName())), accessRequest);
-                    }
-                    catch (Exception e)
-                    {
-                        activity.startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), accessRequest);
-                    }
-                })
-                .setNegativeButton("Cancel", null).show();
+            activity.requestPermissions(new String[] { android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE }, accessRequest);
             return;
         }
         try { activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), pickRequest); }
         catch (Exception e) { LauncherLog.log("No folder picker on this device", e); }
     }
 
-    /** Back from the permission screen: on to the picker when it was granted. */
+    /** The answer to the permission question: on to the picker when it was yes. */
     void onAccessResult()
     {
-        if (Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()) onChoose();
+        if (activity.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            == android.content.pm.PackageManager.PERMISSION_GRANTED) onChoose();
+        else LauncherLog.log("Without the storage permission a folder cannot be read; Download from Steam needs none");
     }
 
     void onPicked(int result, Intent data)

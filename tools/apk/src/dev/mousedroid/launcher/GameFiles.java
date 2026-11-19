@@ -24,7 +24,7 @@ import java.io.File;
  * A chosen folder is used where it is and never written to. A download goes to
  * <external files>/depot and can be deleted from the launcher.
  */
-final class GameFiles
+public final class GameFiles
 {
     static final int APP = 2416450, DEPOT = 2416451;
     static final String DATA_DIR = "MOUSE_Data";
@@ -87,6 +87,23 @@ final class GameFiles
     }
 
     /**
+     * The game's compiled code, MOUSE_Data/Managed (28 MB of .dll files): all that building the
+     * game's code on the phone reads (build/BuildRun.kt). Asked for separately from [current]
+     * because that stage can start before the rest of the game has arrived: a folder that has
+     * Managed and not yet the 4 GB data file is enough for it. Null: no game code on this phone.
+     */
+    public static File managedDir(Context c)
+    {
+        for (File dir : new File[] { current(c), chosen(c), downloadDir(c) })
+        {
+            if (dir == null) continue;
+            File managed = new File(dir, DATA_DIR + "/Managed");
+            if (new File(managed, "Assembly-CSharp.dll").isFile()) return managed;
+        }
+        return null;
+    }
+
+    /**
      * What is wrong with [dir] as the game's folder, in words for the player; null when it is one.
      * Looks only at what tells the builds apart and at the pieces the port is made from.
      */
@@ -125,7 +142,7 @@ final class GameFiles
     /**
      * The file path behind what the folder picker returned. The picker is only a way to point at
      * a folder: the game is read as plain files (several GB, by native code too), which needs the
-     * "all files" permission. Null for a place that has no path (a cloud drive, say).
+     * storage permission. Null for a place that has no path (a cloud drive, say).
      */
     static File pathOf(Uri tree)
     {

@@ -22,7 +22,7 @@ _Last updated: 2026-11-19._
 | Controllers | Work through the game's own gamepad support (checked with a simulated Xbox pad; no real pad tried yet) |
 | Saves | **Fixed** (2026-11-19): save slots and checkpoints write and load; PC saves load unchanged |
 | Launcher | **Started** (2026-11-19): Play, Steam sign-in, Steam Cloud save sync; no game download / folder pick yet |
-| On-device build (as Silksong does) | Not started; everything is built on the PC |
+| On-device build (as Silksong does) | **Code half works** (2026-11-19): an APK with no game, engine or Wwise in it (`NO_GAME=1`, 68 MB) plays after building on the phone; compiler, .NET and Unity's files fetched on the Fold; the game's code is compiled, converted and built there (`libil2cpp.so`) and Play runs it; the game's data is still built on the PC |
 
 ---
 
@@ -443,6 +443,233 @@ below): the game still runs from what the PC pipeline pushed.
    or shipped. Needs a decision: no sound, or the player supplies them.
 6. Launching from the built files (Silksong's `UnityDex` graft and `GameActivity` redirects; partly
    here already in `MouseActivity`).
+
+## 2026-11-19 (night): on-phone build, stage B1: compiler, .NET and Unity on the phone
+
+The foundation of "build on the phone", ported from SilksongAndroid's Kotlin launcher and checked
+on the Fold. **Nothing is built from it yet**, and Play is unchanged: the game still runs from
+what the PC built (title screen re-checked after this stage).
+
+- **Kotlin without Gradle.** `build_apk.sh` runs the Kotlin 2.1.0 compiler by hand after javac
+  (`java -cp <compiler jars> ...K2JVMCompiler -no-stdlib`, the jars from this PC's Gradle cache,
+  nothing downloaded; it stops with a clear message when they are missing). Sources:
+  `tools/apk/src-kt/dev/mousedroid/build/` (package `dev.mousedroid.build`). Kotlin calls Java
+  (`LauncherLog`); Java reaches Kotlin by class name only. +10 s per APK build.
+- **"Build on this phone (experimental)"** on the launcher opens `BuildActivity` (progress line,
+  bar, scrolling log, Start / Stop) over `BuildRun`, which runs the stages below in order and skips
+  the ones already done. Log lines also go to logcat / `launcher.log` with the prefix `build:`.
+- **Compiler** (`Toolchain.kt`, `ToolchainFetcher.kt`): Termux's clang 21.1.8 / lld / libc++ (14
+  .debs, each checked against the repository index's SHA-256) and the NDK r27c sysroot (ranged
+  reads out of Google's zip), into `<files>/toolchain` (private storage: the only kind Android
+  executes from, and only because the APK targets SDK 28). On the Fold: 20 s, 523 MB; the exec
+  probe passes and the test library (`verify/libprobe.so`, arm64, libc++ + liblog) builds.
+- **.NET** (`MonoRuntime.kt`, `MonoService.kt`, `MonoBridge.kt`, `tools/apk/mono/monojni.c`):
+  Microsoft's Mono runtime for android-arm64 9.0.16, hosted through JNI in the builder processes
+  `:builder` / `:builder2` (one program per process, alternating). `tools/apk/fetch_mono_runtime.sh`
+  stages it in `.cache/mono-runtime` from SilksongAndroid's Gradle output (nupkg sha256
+  `60fb0433…1100`); the APK carries 9 `.so`, `libmonojni.so`, the class library as
+  `assets/mono-bcl` (171 files, unpacked once to `<files>/mono-bcl`) and the crypto jar (APK +28 MB).
+  Checked by running Unity's `il2cpp.dll --help` under it: exit 0, 60 lines back, 0.4 s.
+  - **Trap, fixed here and not in Silksong:** the Android class library sends `Console.Out` /
+    `Console.Error` to logcat (tag `DOTNET`), not to stdout, so a program's output never reached
+    the launcher (exit 0, nothing said). `monojni.c` answers the one P/Invoke behind it
+    (`liblog` `__android_log_print`) through the runtime's `PINVOKE_OVERRIDE` property and writes
+    each line to stdout as well, so what a tool prints (il2cpp here; a compiler's errors later) comes back.
+- **Unity 6000.3.13f1** (`UnityFetcher.kt`, changeset `8c4f11e4fb20`), into `<ext files>/unity`,
+  laid out like the PC's `.cache/unity-6000.3.13f1`:
+  - `editor/Editor/Data/il2cpp` and `.../MonoBleedingEdge/lib/mono/unityaot-linux` **with
+    `Facades`**, streamed out of `LinuxEditorInstaller/Unity-6000.3.13f1.tar.xz` (4.49 GB); the
+    transfer stops after 263 MB. 36 s, 128 MB kept. Pinned by SHA-256: `il2cpp.dll`
+    `372c5d1a…9d7c`, `il2cpp-config.h` `ff94b7cb…fbe7`, `mscorlib.dll` `318b78ec…990a`,
+    `Facades/netstandard.dll` `6c69dfd6…c811`.
+  - `packages/com.unity.inputsystem` 1.19.0 (tgz sha256 `4a08d3d4…389c`, 16,115,857 bytes). 1 s.
+  - `android/`: the Android module exists for this version as a Windows installer program or a
+    macOS `.pkg` (no Linux archive: 404); the `.pkg` is used (xar > gzip > cpio, plain Java).
+    2,097,519,884 bytes, MD5 `e8e1c18a4a5ddea1d11f9d4ec4b80d2e` (Unity's ETag). The wanted files
+    end 1.5 GB into its single gzip stream, so the whole file is downloaded (resumes with a range
+    request after a drop), checked, and deleted after unpacking only
+    `Variations/il2cpp/Release/{Libs,StaticLibs}/arm64-v8a`, `Release/Classes`,
+    `Variations/il2cpp/Managed` and `Source` (146 MB; `libunity.so` `54392cb6…a379`, `baselib.a`
+    `cd8a347c…dc86` checked). About 2.5 min on the Fold's Wi-Fi.
+  - Whole Unity fetch: 3 min 11 s, 302 MB kept. Key files compared with the PC's copy: same hashes,
+    same counts (142 Facades, 154 Managed).
+- **Found on the way:** aapt2 on Windows wrote assets in subfolders with a backslash in the name
+  (`assets/licenses\x`), which Android cannot open; assets are now added with `jar --update`.
+- **Not exercised:** Stop in the middle of a download, a dropped connection (the resume path), a
+  phone with little memory (the runtime's memory budget is ported, untested), other phones.
+- **Next stage finds:** `Toolchain.exec` / `Toolchain.targetFlags` (clang with the NDK sysroot),
+  `MonoRuntime.exec(context, dll, args, cwd)` (output and exit code back; `Budget` for il2cpp),
+  `UnityFetcher.il2cppDll / classLibrary / androidDir / packageDir / engineLibs`. Still to do:
+  stage assemblies (class library + Facades + Android `Managed` + the game's), compile the Input
+  System and the compat assembly (Roslyn is not fetched yet: Silksong takes it from the editor
+  archive's `DotNetSdkRoslyn`), run the IL patcher under Mono, il2cpp convert, the native compile
+  (`tools/ondevice/build-il2cpp.sh`), and load `libil2cpp.so` / `libunity.so` / `classes.jar` from
+  app storage instead of the APK.
+
+## 2026-11-19 (late night): on-phone build, stage B2: the game's code built on the phone
+
+"Build on this phone" now carries on after the foundation: it builds the game's **code** from the
+player's own game files, the way `tools/build_game.sh` does on the PC, installs the result in app
+storage, and Play starts the game from it. Checked on the Fold: title screen and main menu with the
+phone-built `libil2cpp.so`, sound running. **The game's data is not built on the phone yet**
+(`data.apk`, the bundles and the sound banks are still what the PC pushed), and the APK still
+carries the PC-built code, which is what runs when no phone build is installed.
+
+New stages in `BuildRun` (each skipped when its result is current), with times on the Fold:
+
+| Stage | Code | Result |
+| --- | --- | --- |
+| Game assemblies | `GameFiles.managedDir` | `MOUSE_Data/Managed` of the chosen folder or the download; only that folder is needed (28 MB, 175 dlls). Without it the build stops with "the game's files are not on this phone yet…" |
+| C# compiler | `PackageCompiler.stageRoslyn` | Roslyn 4.12.0 from nuget.org, 5 files, 9.6 MB, each pinned by SHA-256. 3 s |
+| Input System | `PackageCompiler.compileInputSystem` | port of `build_inputsystem.py`. 2 s; **byte-identical** to the PC's dll (1,082,368 bytes) |
+| Compat | `PackageCompiler.compileCompat` | `tools/compat/*.cs` ship as `assets/ondevice/compat`. 1 s; byte-identical to the PC's (35,840 bytes) |
+| Stage + patch | `Il2cppConverter` | 409 assemblies (72 class library, 142 facades, 77 engine, 117 game, 1 rebuilt, 1 ours), as on the PC; `MousePatcher.dll` under Mono, 30 changes, 2 s. Patched `Mouse.dll`, `AK.Wwise.Unity.API.dll`, `OdinSerializer.dll` byte-identical to the PC's |
+| IL -> C++ | `Il2cppConverter.convert` | the PC's `il2cpp.rsp` arguments, 8 cores, no memory limit needed: **3 min 42 s**, 1,745 files (1.7 GB), metadata 36,187,040 bytes (same size as the PC's, different bytes) |
+| Native compile | `NativeBuild` + `tools/ondevice/build-il2cpp.sh` | 2,153 translation units, 8 at a time: **15 min 36 s cold** (generated C++ 812 s, generated C 26 s, runtime 46 s, link 9 s); 62 s when nothing changed; `libil2cpp.so` 380,731,384 bytes (not stripped), the same size on both builds |
+| Install | `BuildInstallation` | `<files>/pkg/lib/arm64/libil2cpp.so`, `<files>/pkg/il2cpp/{Metadata,Resources}`, marker `<files>/pkg/.built` written last |
+
+Working files: `<ext files>/build` (`asm`, `packages`, `roslyn`, `cpp`, `data`, `obj`, logs:
+`inputsystem.log`, `compat.log`, `patch.log`, `convert.log`, `compile.log`, `err.log`), 2.9 GB in all
+(sources 1.7 GB, objects 0.8 GB, the library 0.4 GB), and 0.4 GB more in `<files>/pkg` once installed.
+A first build of the code alone is about 19.5 min on the Fold; the foundation before it 3.5 min.
+
+- **What decides "already done"**: the conversion records a signature of its inputs (the game's
+  assembly names and sizes, the two compiled dlls by content, the patcher with its rules and map,
+  il2cpp) in `cpp.done`; the library (`libil2cpp.so.from`) and the installation (`.built`) carry
+  the same signature. A changed patch or Compat source in a new APK reconverts; the native
+  compile then rebuilds only the units whose text changed (the script hashes them).
+- **The Wwise entry-point map** (`ak_pinvoke_map.txt`, 1,330 lines of function names) is made
+  by `build_apk.sh` from the integration's C# sources and shipped as an asset beside
+  `patches.txt`; the sources stay on the PC. The patcher's `pinvoke` rule is pointed at it on the
+  phone (its path in `patches.txt` is relative to the PC's tree).
+- **Traps found**:
+  - csc names the assembly after the output file: compiling to `Unity.InputSystem.dll.new`
+    lost the engine's `InternalsVisibleTo("Unity.InputSystem")` (20 errors, CS0122).
+  - **`Il2CppInvokerTable.cpp` cannot be optimised on a phone**: 48 MB, 58,000 small functions.
+    At -O1 or -O2 clang holds over 4 GB for it in so many blocks that the process reaches the
+    kernel's limit of 65,530 memory mappings and dies ("mprotect failed on atexit array: Out
+    of memory"; 30 s alone, 12 minutes inside a full build). The script compiles any generated
+    C++ file over 16 MB at -O0 without the precompiled header (10 s, 0.8 GB). The PC build
+    optimises it; the cost here is a few instructions per call from the engine into game code.
+  - The script sized its job count from the memory free at that moment, right after il2cpp
+    ended: 4 of 8 cores. Phones in the roomy memory tier now get `BUILD_JOBS` = all cores.
+  - An interrupted or failed native compile starts again from nothing (the script writes its
+    list of finished objects only at the end, as Silksong's does).
+- **Starting the game from it** (`shell/MouseActivity.java`, `stageCode`):
+  - Unity loads `libil2cpp.so` twice over: its loader (libmain) opens
+    `<nativeLibraryDir>/libil2cpp.so` and runs its `JNI_OnLoad`, and the engine then asks
+    `findLibrary("il2cpp")` for the one it calls into. Putting the phone's folder first in the
+    class loader's list alone left **both copies loaded** (the APK's initialised, the phone's
+    used). So a folder `<files>/nativelibs` is made on every start: a link to each library of
+    the APK, with the phone-built `libil2cpp.so` and the player's Wwise libraries
+    (`<files>/wwise`) in place of their namesakes; `nativeLibraryDir` and the front of the class
+    loader's list both say that folder. Checked in `/proc/<pid>/maps`: one copy of each, from
+    app storage; `libunity.so` / `libmain.so` from the APK.
+  - **il2cpp metadata**: the engine does not read it from `data.apk` at run time. It unpacks
+    `assets/bin/Data/Managed/{Metadata,Resources}` to `<ext files>/il2cpp` whenever
+    `il2cpp/unity.ver` differs from `assets/bin/Data/unity_app_guid` in `data.apk`, and reads
+    the unpacked files. With a phone build, `MouseActivity` copies that build's metadata into
+    the folder and writes `unity.ver` = data.apk's id (plus `.phone-build`, which build it
+    holds), so nothing in the 4 GB `data.apk` is rewritten. Without a phone build, a folder in
+    that state loses `unity.ver` and the engine unpacks the PC's metadata again.
+  - Without a phone build and without imported Wwise libraries nothing of this runs.
+- **Way back**: "Go back to the code in the app" on the build screen removes the installed
+  build (the working files stay, so building again is quick).
+- **Checked on the Fold**: (1) phone build installed: log `findLibrary("il2cpp") ->
+  /data/user/0/dev.mousedroid/files/pkg/lib/arm64/libil2cpp.so`, title screen and main menu
+  (`work/b2_play2_s.png`, `b2_play4_s.png`), two started OpenSL players for the game's pid in
+  `dumpsys audio`; (2) build removed: the APK's `libil2cpp.so`, PC metadata unpacked again,
+  title screen, sound; (3) build removed and `<files>/wwise` moved away: every library from the
+  APK, title screen, sound (the state before this stage).
+- **Not done: an APK with no game or engine code in it** (`NO_GAME=1`). It needs, as in
+  SilksongAndroid: an activity base class of our own in place of Unity's
+  `UnityPlayerActivity.java` (Silksong's `PlayerActivity`), Unity's `classes.jar` dexed on the
+  phone with a shipped d8 and grafted into the class loader from an `Application` class
+  (`UnityDex.kt`), `libunity.so` / `libmain.so` copied from `<ext files>/unity` into app storage
+  (the `nativelibs` folder above already takes libraries from anywhere), and the launcher
+  refusing Play until a build exists.
+- **Not exercised**: Stop during the conversion or compile; a phone with less memory (the
+  conversion's retry with a smaller budget is ported, untested); gameplay beyond the main menu
+  on the phone-built code; a real game folder from the launcher's card (the test used
+  `Managed` pushed with adb to `<ext files>/depot/MOUSE_Data/Managed`).
+- **For the next stage (data on the phone)**: the code half leaves `<ext files>/build/data`
+  (metadata, Resources) and the installed pair in `<files>/pkg`; the data half has to produce
+  `data.apk` with `ScriptingAssemblies.json` / `RuntimeInitializeOnLoads.json` naming
+  `MouseDroid.Compat` (`make_data.py`), and may write its own `unity_app_guid`: `MouseActivity`
+  follows whatever id `data.apk` carries. Once the phone assembles `data.apk` itself it can put
+  the phone's metadata inside and the `unity.ver` handling becomes a no-op. .NET tools run with
+  `MonoRuntime.exec` (the patcher shows the pattern: assets -> `<ext files>/build/<tool>`, run,
+  log to a file); `GameFiles.current` is the full game folder, `GameFiles.managedDir` only the code.
+
+## 2026-11-19 (later that night): on-phone build, stage B3: an APK with no game, engine or Wwise in it
+
+`NO_GAME=1 bash tools/apk/build_apk.sh - work/stubs build/MouseDroid-nogame.apk` makes a second
+kind of APK: **68 MB instead of 356 MB**, with no `libil2cpp.so`, no `libunity.so` / `libmain.so`,
+no Wwise library and no class of Unity's in its dex. Installed over the usual APK on the Fold
+(app data kept), "Build on this phone" fills in what is missing in 4 s and Play reaches the title
+screen with sound. The usual build (no switch) is unchanged in what it packs and still plays.
+**The game's data is still the PC's** (`data.apk`, bundles, banks), as before.
+
+- **Where the code comes from in that APK** (`shell/GameCode.java` knows the places):
+  | What | From | To |
+  | --- | --- | --- |
+  | game code | stage B2 | `<files>/pkg/lib/arm64/libil2cpp.so` + `.built` |
+  | `libunity.so`, `libmain.so` | `<ext files>/unity/android/.../Libs/arm64-v8a` | `<files>/engine` (`build/EngineInstall.kt`, marker `.staged` written last) |
+  | Unity's Java classes | `<ext files>/unity/android/.../Classes/classes.jar` | `<files>/unity-dex/classes.jar`, dex (`build/UnityDex.kt`) |
+  | Wwise | the player (`launcher/WwiseFiles`) | `<files>/wwise` |
+- **Unity's Java classes** (ported from SilksongAndroid's `UnityDex.kt` / `SilksongApp.kt`): the
+  APK carries d8 dexed by itself as `assets/d8.zip` (3.6 MB, made by `build_apk.sh` from the
+  SDK's `build-tools/36.0.0/lib/d8.jar`, cached in `.cache/d8dex`; Apache-2.0, notice in
+  `assets/licenses`). The build screen runs it in-process on `classes.jar`: 4 s, 76 KB. The
+  Application class `build/MouseApp.kt` (named only in the NO_GAME manifest) grafts the result
+  into the app's class loader in `attachBaseContext`, in the game's process only.
+- **The activity's base class**: `MouseActivity` now extends `dev.mousedroid.shell.PlayerBase`,
+  of which there are two (`tools/apk/base/`): `apk-engine` is an empty class over Unity's
+  `UnityPlayerActivity` (compiled in from the Unity module as before); `phone-engine` is an
+  activity of our own against the player's public interface (Silksong's `PlayerActivity`, with
+  the three interfaces Unity 6000.3's activity carries). `build_apk.sh` picks one; for NO_GAME
+  `classes.jar` goes to d8 as `--lib` instead of as input.
+- **`MouseActivity.stageCode`**: the `nativelibs` folder of links also takes `libunity.so` /
+  `libmain.so` from `<files>/engine` when the APK has none. Nothing changes for the usual APK
+  (it has the engine, so `<files>/engine` is ignored even when it is there).
+- **Build screen**: two new stages right after the Unity fetch, only in the NO_GAME APK
+  ("Unity's engine libraries", "Unity's Java classes"), each skipped when current. "Go back to
+  the code in the app" is hidden there (no code to go back to).
+- **Launcher**: Play in the NO_GAME APK asks `GameCode.missing` first; when something is
+  missing a dialog says what and how to get it, with "Open the build screen". Seen on the Fold
+  ("Unity's engine is not installed on this phone yet").
+- **Silent start without Wwise**. Checked what happens with no sound library at all (NO_GAME
+  APK, `<files>/wwise` moved away): the title screen still comes up, but the log fills with
+  `DllNotFoundException: Unable to load DLL 'AkUnitySoundEngine'` (122 in the first 50 s, one
+  per sound call). So the NO_GAME APK carries `libmousesilent.so`
+  (`tools/stubs/gen_silent_wwise.py`): 1,345 entry points that return zero, the names taken
+  from the entry-point map plus `EXTRA`, soname `libAkUnitySoundEngine.so`. When there is no
+  Wwise in the APK nor in `<files>/wwise`, `MouseActivity` links it in under the engine's name
+  and loads it. With it: title screen, **one** exception (`NullReferenceException` in
+  `AkCommonUserSettings.CopyTo`, out of `AkInitializer.OnEnable`: the integration's own "no
+  sound engine" path), no audio players, no `DllNotFoundException`. `<files>/wwise` was put back.
+- **Checked on the Fold** (NO_GAME APK over the usual one, `adb install -r`):
+  - build screen: "Done in 4 s", the 15-minute compile not redone;
+  - title screen `work/b3_nogame_play1_s.png`; `/proc/<pid>/maps` (`work/b3_nogame_maps.txt`):
+    `files/engine/libunity.so`, `files/engine/libmain.so`, `files/pkg/lib/arm64/libil2cpp.so`,
+    `files/wwise/{libAkUnitySoundEngine,libMasteringSuite,libAkMotion}.so`; from the APK only
+    our own (`libmousediag`, the Steam / DLSS / GameBar stubs); two started OpenSL players;
+  - `dexdump` of the NO_GAME APK's five dex files: 19,286 classes, **0 in `com.unity3d`**, 0 in
+    `bitter` (the usual APK: 198 in `com.unity3d`); its `lib/` has 28 files: our stubs, Mono, zstd-jni,
+    `libbloodframe` / `libmousefg`, `libmousediag`, `libmonojni`, `libmousesilent`;
+  - then the usual APK rebuilt with the changed script and installed again: same list of
+    libraries and assets as before the change (only `classes.dex` / `classes2.dex` grew by the
+    new classes), title screen (`work/b3_default_play_s.png`), `libunity` / `libmain` from the
+    APK, `libil2cpp` and Wwise from app storage, two started players.
+- **State of the Fold now**: the usual APK (`build/MouseDroid-dev.apk`, 355,585,948 bytes), the
+  phone build in `<files>/pkg`, Wwise in `<files>/wwise`, and from this stage `<files>/engine`
+  and `<files>/unity-dex` (unused by the usual APK, ready for the NO_GAME one).
+- **Not done / not exercised**: the NO_GAME APK on a phone with nothing on it (first install,
+  whole fetch and build from zero); Silksong's `UnityDex.repair` (rebuild the dex when it turns
+  out not to load) is not ported; starting `MouseActivity` directly (adb, `deploy.sh`) in the
+  NO_GAME APK before a build crashes with a missing class, only the launcher's Play is guarded;
+  gameplay beyond the title screen with the silent stand-in; the NO_GAME APK still ships the
+  port's own patch rules and the Wwise entry-point map (function names) as before.
 
 ## Known open issues
 

@@ -39,9 +39,19 @@ import java.io.File;
 // nothing from here: the engine reads it itself. Using one puts the on-screen
 // controls away until the screen is touched again.
 //
+// The game's code (libil2cpp.so) is in the APK, built on a PC, unless "Build on this phone" has
+// installed one built here (<files>/pkg, see stageCode): then that one is loaded, with the
+// il2cpp metadata that belongs to it. The sound engine's libraries are the player's own
+// (launcher/WwiseFiles) and are loaded from <files>/wwise when they are there.
+//
 // On a foldable held half open the player's view takes the part of the window
 // above the fold and the controls move below it (TabletopMode).
-public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
+//
+// PlayerBase is Unity's UnityPlayerActivity under a name of ours in the usual APK, and an
+// activity of our own doing the same in the NO_GAME=1 APK, which has no class of Unity's in it
+// (tools/apk/base). That APK has no engine or game code either: all of it then comes from app
+// storage (GameCode), through the same folder of links described at stageCode.
+public class MouseActivity extends PlayerBase
 {
     private static final String TAG = "MouseDroid";
 
@@ -62,6 +72,7 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
     {
         Diag.start(getExternalFilesDir(null));
         stageData();
+        stageCode();
         // Lossless Scaling frame generation, when the launcher has it on (before the engine loads).
         FrameGen.start(this);
         super.onCreate(savedInstanceState);
@@ -345,6 +356,286 @@ public class MouseActivity extends com.unity3d.player.UnityPlayerActivity
         {
             Log.e(TAG, "could not stage game data: " + e);
         }
+    }
+
+    // ── code that is not in the APK ─────────────────────────────────────────────────────────
+
+    /**
+     * <files>/pkg when "Build on this phone" has installed a whole build there, else null.
+     * The marker is written last and removed first by build/BuildInstallation.kt, so a build
+     * that stopped half-way is never started.
+     */
+    private File phoneBuild() { return GameCode.phoneBuild(this); }
+
+    /** The APK's own library folder, as Android set it up (kept: the folder handed out changes). */
+    private static String apkNativeDir;
+    /** The folder handed out as nativeLibraryDir instead, or null for the APK's own. */
+    private String nativeDir;
+
+    /**
+     * Points the engine at native code in app storage instead of the copies in the APK: the
+     * game code built on this phone, and the player's own Wwise libraries. With neither
+     * there, nothing is changed and the APK's libraries load as always.
+     *
+     * Native libraries are found in three ways here, and all three must give the same file,
+     * or two copies of one library end up loaded (seen: the APK's libil2cpp.so initialised by
+     * Unity's loader and the phone's then used by the engine):
+     *   - Unity's loader (libmain) opens <nativeLibraryDir>/libunity.so and /libil2cpp.so,
+     *     and Wwise opens its plug-ins from the same folder;
+     *   - the engine asks the class loader, findLibrary("il2cpp");
+     *   - the game's code opens the sound engine by bare name.
+     * So one folder is made that stands for the APK's (a link to every library in it) with
+     * the libraries from app storage in place of their namesakes, and that folder is what
+     * nativeLibraryDir and the class loader's list say. The sound engine is also loaded
+     * here, by path: a bare name is looked up among loaded libraries first.
+     */
+    private void stageCode()
+    {
+        if (apkNativeDir == null) apkNativeDir = getApplicationContext().getApplicationInfo().nativeLibraryDir;
+        File build = phoneBuild();
+        File wwise = new File(getFilesDir(), "wwise");
+        boolean ownWwise = new File(wwise, "libAkUnitySoundEngine.so").isFile();
+        // The APK without an engine (NO_GAME=1): libunity.so and libmain.so from app storage.
+        File engine = !GameCode.engineInApk(new File(apkNativeDir)) && GameCode.engineStaged(this)
+            ? GameCode.engineDir(this) : null;
+        // No sound engine anywhere (that APK again, before the player has brought Wwise): the
+        // game's code would meet a missing library at every sound call. Our own do-nothing
+        // library answers them instead, so the game starts and stays silent.
+        File silent = new File(apkNativeDir, GameCode.SILENT_SOUND);
+        if (ownWwise || new File(apkNativeDir, WWISE[0]).isFile() || !silent.isFile()) silent = null;
+        if (build != null || ownWwise || engine != null || silent != null)
+        {
+            File view = nativeFolder(build, ownWwise ? wwise : null, engine, silent);
+            if (view != null)
+            {
+                nativeDir = view.getAbsolutePath();
+                getApplicationContext().getApplicationInfo().nativeLibraryDir = nativeDir;
+                preferNativeDirs(java.util.Collections.singletonList(nativeDir));
+                Log.i(TAG, (build != null ? "game code built on this phone" : "game code from the APK")
+                    + ": findLibrary(\"il2cpp\") -> " + real(findLibrary("il2cpp")));
+            }
+        }
+        if (silent != null)
+        {
+            // By path, through the link that carries the sound engine's name, for the same
+            // reason as the real one below.
+            File so = nativeDir != null ? new File(nativeDir, WWISE[0]) : silent;
+            try { System.load(so.getAbsolutePath()); Log.i(TAG, "sound engine: none on this phone, the game runs silent (" + real(so.getPath()) + ")"); }
+            catch (Throwable t) { Log.e(TAG, "sound engine: could not load the silent stand-in " + so + ": " + t); }
+        }
+        if (ownWwise)
+        {
+            for (String name : WWISE)
+            {
+                File so = new File(wwise, name);
+                if (!so.isFile()) continue;
+                try { System.load(so.getAbsolutePath()); Log.i(TAG, "sound engine: loaded " + so); }
+                catch (Throwable t) { Log.e(TAG, "sound engine: could not load " + so + ": " + t); }
+            }
+        }
+        stageIl2cppData(build);
+    }
+
+    private static final String[] WWISE = { "libAkUnitySoundEngine.so", "libMasteringSuite.so", "libAkMotion.so" };
+
+    /**
+     * <files>/nativelibs: a link to every library of the APK, with libil2cpp.so from [build]
+     * and the Wwise libraries from [wwise] instead where those are given; Unity's engine from
+     * [engine] when the APK has none; [silent] under the sound engine's name when there is no
+     * sound engine. Made afresh on every start (the APK's folder moves with each install).
+     * Null when it could not be made; the APK's libraries are then used as they are.
+     */
+    private File nativeFolder(File build, File wwise, File engine, File silent)
+    {
+        try
+        {
+            File view = new File(getFilesDir(), "nativelibs");
+            view.mkdirs();
+            File[] old = view.listFiles();
+            if (old != null) for (File f : old) f.delete();
+            java.util.Map<String, File> libs = new java.util.TreeMap<>();
+            File[] own = new File(apkNativeDir).listFiles();
+            if (own == null) throw new java.io.IOException("cannot list " + apkNativeDir);
+            for (File f : own) libs.put(f.getName(), f);
+            if (build != null) libs.put("libil2cpp.so", new File(build, "lib/arm64/libil2cpp.so"));
+            if (engine != null) for (String name : GameCode.ENGINE) libs.put(name, new File(engine, name));
+            if (silent != null) libs.put(WWISE[0], silent);
+            if (wwise != null)
+                for (String name : WWISE)
+                    if (new File(wwise, name).isFile()) libs.put(name, new File(wwise, name));
+            for (java.util.Map.Entry<String, File> e : libs.entrySet())
+                android.system.Os.symlink(e.getValue().getAbsolutePath(), new File(view, e.getKey()).getAbsolutePath());
+            return view;
+        }
+        catch (Exception e)
+        {
+            Log.e(TAG, "could not make the library folder: " + e);
+            return null;
+        }
+    }
+
+    /** Where a path really leads (through the links of nativeFolder), for the log. */
+    private static String real(String path)
+    {
+        try { return path == null ? "null" : new File(path).getCanonicalPath(); }
+        catch (java.io.IOException e) { return path; }
+    }
+
+    @Override public ApplicationInfo getApplicationInfo()
+    {
+        ApplicationInfo info = super.getApplicationInfo();
+        if (nativeDir != null) info.nativeLibraryDir = nativeDir;
+        return info;
+    }
+
+    /**
+     * Puts folders at the front of the class loader's list of library folders, which is what
+     * findLibrary walks. The platform's addNativePath appends (SilksongAndroid's
+     * GameActivity.addNativeLibraryPath); appended is not enough here, where the APK has a
+     * libil2cpp.so of its own, so the new entries are then moved to the front.
+     */
+    private void preferNativeDirs(java.util.List<String> dirs)
+    {
+        try
+        {
+            ClassLoader loader = getApplicationContext().getClassLoader();
+            java.lang.reflect.Field f = Class.forName("dalvik.system.BaseDexClassLoader").getDeclaredField("pathList");
+            f.setAccessible(true);
+            Object pathList = f.get(loader);
+            java.lang.reflect.Field elements = pathList.getClass().getDeclaredField("nativeLibraryPathElements");
+            elements.setAccessible(true);
+            Object before = elements.get(pathList);
+            int had = java.lang.reflect.Array.getLength(before);
+
+            java.lang.reflect.Method add = pathList.getClass().getDeclaredMethod("addNativePath", java.util.Collection.class);
+            add.setAccessible(true);
+            add.invoke(pathList, dirs);
+
+            Object after = elements.get(pathList);
+            int have = java.lang.reflect.Array.getLength(after);
+            if (have == had) return;   // they were there already (the activity was created again)
+            Object front = java.lang.reflect.Array.newInstance(after.getClass().getComponentType(), have);
+            for (int i = 0; i < have; i++)
+                java.lang.reflect.Array.set(front, i, java.lang.reflect.Array.get(after, (i + had) % have));
+            elements.set(pathList, front);
+        }
+        catch (Exception e)
+        {
+            Log.e(TAG, "could not add " + dirs + " to the library path: " + e);
+        }
+    }
+
+    /** The question the engine asks, so the log says outright what it will be told. */
+    private String findLibrary(String name)
+    {
+        try
+        {
+            java.lang.reflect.Method m = ClassLoader.class.getDeclaredMethod("findLibrary", String.class);
+            m.setAccessible(true);
+            return (String) m.invoke(getApplicationContext().getClassLoader(), name);
+        }
+        catch (Exception e) { return "<unavailable: " + e + ">"; }
+    }
+
+    /**
+     * il2cpp's metadata must be the one made together with the library that reads it.
+     *
+     * The engine reads it from <external files>/il2cpp (Metadata/global-metadata.dat and
+     * Resources/), which it fills from data.apk whenever the id in il2cpp/unity.ver is not the
+     * one in data.apk (assets/bin/Data/unity_app_guid). data.apk carries the PC build's
+     * metadata, 36 MB at the front of a 4 GB file nobody wants to rebuild.
+     *
+     * So for a library built on this phone, its metadata is put into that folder and
+     * unity.ver is set to data.apk's id: the engine finds nothing to unpack and reads ours.
+     * ".phone-build" remembers which build the folder holds. Without a phone build, a folder
+     * left in that state has its unity.ver removed, and the engine unpacks the PC's again.
+     */
+    private void stageIl2cppData(File build)
+    {
+        File ext = getExternalFilesDir(null);
+        File dir = new File(ext, "il2cpp");
+        File mark = new File(dir, ".phone-build"), ver = new File(dir, "unity.ver");
+        try
+        {
+            if (build == null)
+            {
+                if (mark.exists())
+                {
+                    ver.delete();
+                    mark.delete();
+                    Log.i(TAG, "il2cpp data: back to the copy in data.apk (the engine unpacks it again)");
+                }
+                return;
+            }
+            String id = readText(new File(build, ".built"));
+            String guid = null;
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(new File(ext, "data.apk")))
+            {
+                java.util.zip.ZipEntry e = zip.getEntry("assets/bin/Data/unity_app_guid");
+                if (e != null)
+                    try (java.io.InputStream in = zip.getInputStream(e)) { guid = new String(readAll(in), "UTF-8"); }
+            }
+            if (guid == null || guid.isEmpty())
+            {
+                Log.e(TAG, "il2cpp data: data.apk has no unity_app_guid; the phone-built code will not match its metadata");
+                return;
+            }
+            if (id.equals(readText(mark)) && guid.equals(readText(ver)))
+            {
+                Log.i(TAG, "il2cpp data: already this phone's build");
+                return;
+            }
+            // Unmarked first: if this is interrupted, the engine unpacks the PC's metadata
+            // and the next start does this again.
+            ver.delete();
+            mark.delete();
+            long bytes = 0;
+            for (String sub : new String[] { "Metadata", "Resources" })
+            {
+                File to = new File(dir, sub);
+                to.mkdirs();
+                File[] old = to.listFiles();
+                if (old != null) for (File x : old) x.delete();
+                File[] from = new File(build, "il2cpp/" + sub).listFiles();
+                if (from == null) continue;
+                for (File x : from)
+                {
+                    try (java.io.InputStream in = new java.io.FileInputStream(x);
+                         java.io.OutputStream out = new java.io.FileOutputStream(new File(to, x.getName())))
+                    {
+                        byte[] buffer = new byte[1 << 20];
+                        for (int n; (n = in.read(buffer)) > 0; ) { out.write(buffer, 0, n); bytes += n; }
+                    }
+                }
+            }
+            writeText(ver, guid);
+            writeText(mark, id);
+            Log.i(TAG, "il2cpp data: this phone's build put in " + dir + " (" + bytes + " bytes, id " + guid + ")");
+        }
+        catch (Exception e)
+        {
+            Log.e(TAG, "il2cpp data: could not stage: " + e);
+        }
+    }
+
+    private static byte[] readAll(java.io.InputStream in) throws java.io.IOException
+    {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+        return out.toByteArray();
+    }
+
+    /** The file's text, or "" when it cannot be read. */
+    private static String readText(File f)
+    {
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) { return new String(readAll(in), "UTF-8"); }
+        catch (java.io.IOException e) { return ""; }
+    }
+
+    private static void writeText(File f, String text) throws java.io.IOException
+    {
+        try (java.io.OutputStream out = new java.io.FileOutputStream(f)) { out.write(text.getBytes("UTF-8")); }
     }
 
     // Context.getPackageCodePath() is answered by LoadedApk.mAppDir, which

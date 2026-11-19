@@ -37,7 +37,8 @@ import java.util.concurrent.Executors;
 public class LauncherActivity extends Activity
 {
     private static final String GAME_ACTIVITY = "dev.mousedroid.shell.MouseActivity";
-    private static final int REQ_LOGIN = 1, REQ_LOSSLESS_DLL = 2, REQ_GAME_FOLDER = 3, REQ_FILE_ACCESS = 4;
+    private static final int REQ_LOGIN = 1, REQ_LOSSLESS_DLL = 2, REQ_GAME_FOLDER = 3, REQ_FILE_ACCESS = 4,
+        REQ_WWISE_FOLDER = 5, REQ_WWISE_ACCESS = 6;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -60,6 +61,7 @@ public class LauncherActivity extends Activity
     };
     private FrameGenCard frameGen;
     private GameCard gameFiles;
+    private WwiseCard sound;
 
     @Override protected void onCreate(Bundle b)
     {
@@ -131,6 +133,18 @@ public class LauncherActivity extends Activity
         // The player's own copy of the game: a Steam download or a folder they copied over.
         gameFiles = new GameCard(this, steamHost, REQ_GAME_FOLDER, REQ_FILE_ACCESS);
         root.addView(gameFiles.build(), Ui.matchWrap(this, 16));
+
+        // The on-phone build, as far as it exists: it fetches and checks a compiler, .NET and
+        // Unity's files, and does not touch how Play starts the game. Its screen is Kotlin
+        // (tools/apk/src-kt/dev/mousedroid/build), compiled after this file, hence the name.
+        Button buildOnPhone = Ui.button(this, "Build on this phone (experimental)", false);
+        buildOnPhone.setOnClickListener(v -> startActivity(
+            new Intent().setClassName(getPackageName(), "dev.mousedroid.build.BuildActivity")));
+        root.addView(buildOnPhone, Ui.matchWrap(this, 16));
+
+        // The sound engine's libraries, which only the player can supply (WwiseFiles).
+        sound = new WwiseCard(this, REQ_WWISE_FOLDER, REQ_WWISE_ACCESS);
+        root.addView(sound.build(), Ui.matchWrap(this, 16));
 
         // Steam account + cloud
         LinearLayout steam = Ui.card(this);
@@ -214,6 +228,7 @@ public class LauncherActivity extends Activity
         busyBar.setVisibility(busy ? View.VISIBLE : View.GONE);
         if (frameGen != null) frameGen.refresh();   // "Last run" changes while the game plays
         if (gameFiles != null) gameFiles.refresh();
+        if (sound != null) sound.refresh();
     }
 
     private String describeLocalSaves()
@@ -269,7 +284,7 @@ public class LauncherActivity extends Activity
         super.onActivityResult(req, res, data);
         if (req == REQ_LOSSLESS_DLL) { frameGen.onPicked(res, data); return; }
         if (req == REQ_GAME_FOLDER) { gameFiles.onPicked(res, data); return; }
-        if (req == REQ_FILE_ACCESS) { gameFiles.onAccessResult(); return; }
+        if (req == REQ_WWISE_FOLDER) { sound.onPicked(res, data); return; }
         if (req == REQ_LOGIN)
         {
             Runnable then = afterSignIn;
@@ -279,6 +294,13 @@ public class LauncherActivity extends Activity
             if (then != null) then.run();
             else runSync(CloudSync.Mode.SYNC, null);   // first look at the cloud right away
         }
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] permissions, int[] results)
+    {
+        super.onRequestPermissionsResult(req, permissions, results);
+        if (req == REQ_FILE_ACCESS) gameFiles.onAccessResult();
+        if (req == REQ_WWISE_ACCESS) sound.onAccessResult();
     }
 
     /** The Steam sign-in screen for something other than the saves; [then] runs once signed in. */
@@ -346,6 +368,24 @@ public class LauncherActivity extends Activity
 
     private void launchGame()
     {
+        // Only the APK without an engine (NO_GAME=1) can lack something here: everything the
+        // game runs on is then made by "Build on this phone", and starting the game before
+        // that would end in a crash with no explanation.
+        String missing = dev.mousedroid.shell.GameCode.missing(this);
+        if (missing != null)
+        {
+            LauncherLog.log("Play: " + missing);
+            status.setText("Build the game first.");
+            new AlertDialog.Builder(this).setTitle("The game is not built yet")
+                .setMessage("This app carries no game: it builds it on this phone from your own copy."
+                    + " Still missing: " + missing + ".\n\n"
+                    + "1. Get the game's files under \"Game files\" (from Steam, or a folder you copied over).\n"
+                    + "2. Open \"Build on this phone\" and press Start.")
+                .setPositiveButton("Open the build screen", (d, w) -> startActivity(
+                    new Intent().setClassName(getPackageName(), "dev.mousedroid.build.BuildActivity")))
+                .setNegativeButton("Not now", null).show();
+            return;
+        }
         try
         {
             Intent i = new Intent();
