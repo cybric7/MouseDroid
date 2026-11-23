@@ -1,8 +1,7 @@
-// BuildActivity — "Build on this phone (experimental)": a progress line and a scrolling log
+// BuildActivity — "Build on this phone": a progress line and a scrolling log
 // over BuildRun. Opened from the launcher; runs in the launcher's process.
 //
-// Experimental means what it says: it gets a compiler, .NET and Unity's files onto the phone,
-// then builds the game's code (libil2cpp.so) from the player's game files. Once a build is
+// It gets a compiler, .NET and Unity's files onto the phone, then builds the game's code (libil2cpp.so) from the player's game files. Once a build is
 // installed, Play starts it instead of the code in the APK; "Go back to the code in the app"
 // removes it again. The game's data is not built here yet.
 
@@ -83,7 +82,7 @@ class BuildActivity : Activity() {
         root.addView(label("Build on this phone", 28f, text, true))
         root.addView(
             label(
-                "Experimental. Downloads a compiler (about 0.5 GB on the phone) and Unity's own files " +
+                "Downloads a compiler (about 0.5 GB on the phone) and Unity's own files " +
                     "(a 2.4 GB download, 0.3 GB kept), then builds the game from your game files: its code " +
                     "(about 3 GB of working files, about 20 minutes the first time) and its data (about " +
                     "14 GB beside the game's own 10 GB, about 15 minutes). Play then starts the game " +

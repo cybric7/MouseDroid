@@ -31,6 +31,8 @@ W="$ROOT/work/apk"
 win() { cygpath -w "$1"; }
 
 rm -rf "$W"; mkdir -p "$W/res/values" "$W/classes" "$W/dex" "$W/lib/arm64-v8a"
+# The app icon and the launcher's logo, made from icon/logo.png by make_icon.py.
+cp -r "$HERE/res/." "$W/res/"
 
 # NO_GAME: an Application class that puts Unity's Java classes, dexed on the phone, into the
 # class loader before the game activity is made (src-kt/.../build/MouseApp.kt). The usual APK
@@ -58,6 +60,7 @@ cat > "$W/AndroidManifest.xml" <<EOF
          killBackgroundProcesses (build/MonoRuntime.kt). A normal permission: no prompt. -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <application ${APP_CLASS}android:label="@string/app_name" android:hasCode="true"
+                 android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
                  android:extractNativeLibs="true" android:largeHeap="true"
                  android:debuggable="true" android:appCategory="game">
         <!-- As a Unity build with "Start in fullscreen mode" writes it: no system bars. -->
@@ -83,7 +86,7 @@ cat > "$W/AndroidManifest.xml" <<EOF
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density" />
-        <!-- "Build on this phone (experimental)": tools/apk/src-kt/dev/mousedroid/build (Kotlin). -->
+        <!-- "Build on this phone":tools/apk/src-kt/dev/mousedroid/build (Kotlin). -->
         <activity android:name="dev.mousedroid.build.BuildActivity"
             android:exported="false" android:process=":launcher"
             android:theme="@android:style/Theme.Material.NoActionBar"

@@ -5,17 +5,23 @@ import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.text.DateFormat;
@@ -37,6 +43,9 @@ import java.util.concurrent.Executors;
 public class LauncherActivity extends Activity
 {
     private static final String GAME_ACTIVITY = "dev.mousedroid.shell.MouseActivity";
+    /** The "Buy me a coffee" link at the foot of the launcher. Empty: the link says "Coming soon". */
+    private static final String BUY_ME_A_COFFEE_URL = "";
+    private static final int SECTION_GAP = 10;
     private static final int REQ_LOGIN = 1, REQ_LOSSLESS_DLL = 2, REQ_GAME_FOLDER = 3, REQ_FILE_ACCESS = 4,
         REQ_WWISE_FOLDER = 5, REQ_WWISE_ACCESS = 6;
 
@@ -62,6 +71,8 @@ public class LauncherActivity extends Activity
     private FrameGenCard frameGen;
     private GameCard gameFiles;
     private WwiseCard sound;
+    private Ui.Section steamSection, logSection;
+    private View statusRow;
 
     @Override protected void onCreate(Bundle b)
     {
@@ -113,45 +124,79 @@ public class LauncherActivity extends Activity
         root.setPadding(p, p, p, p);
         scroll.addView(root);
 
-        TextView title = Ui.text(this, "MOUSE", 44, Ui.TEXT, true);
-        title.setLetterSpacing(0.08f);
-        root.addView(title);
-        root.addView(Ui.text(this, "P.I. For Hire  ·  MouseDroid", 15, Ui.DIM, false));
+        // Support link, top right: an outlined pill in the accent colour. On a row of its own
+        // above the logo, so it never covers the logo on a narrow screen.
+        TextView coffee = Ui.text(this, "☕  Buy me a coffee", 14, Ui.ACCENT, true);
+        coffee.setGravity(Gravity.CENTER);
+        coffee.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setCornerRadius(Ui.dp(this, 999));
+        pill.setColor(0x26E8C46A);   // the accent at 15%
+        pill.setStroke(Ui.dp(this, 1.5f), Ui.ACCENT);
+        coffee.setBackground(new RippleDrawable(ColorStateList.valueOf(0x55E8C46A), pill, null));
+        coffee.setOnClickListener(v -> openCoffee());
+        LinearLayout.LayoutParams coffeeLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        coffeeLp.gravity = Gravity.END;
+        root.addView(coffee, coffeeLp);
+
+        // The logo (res/drawable-nodpi/logo.png; the APK has no R class, so it is looked up by name).
+        ImageView logo = new ImageView(this);
+        int logoId = getResources().getIdentifier("logo", "drawable", getPackageName());
+        if (logoId != 0) logo.setImageResource(logoId);
+        logo.setAdjustViewBounds(true);
+        logo.setContentDescription("MOUSE: P.I. For Hire");
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 168));
+        logoLp.gravity = Gravity.CENTER_HORIZONTAL;
+        logoLp.topMargin = Ui.dp(this, 4);
+        root.addView(logo, logoLp);
 
         play = Ui.button(this, "Play", true);
         play.setOnClickListener(v -> onPlay());
         root.addView(play, Ui.matchWrap(this, 20));
 
         LinearLayout st = Ui.row(this);
+        st.setGravity(Gravity.CENTER);
         busyBar = new ProgressBar(this);
         busyBar.setVisibility(View.GONE);
-        st.addView(busyBar, new LinearLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24)));
+        st.addView(busyBar, new LinearLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20)));
         status = Ui.text(this, "", 14, Ui.ACCENT, false);
-        st.addView(status, Ui.weight(this, 8));
+        status.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        statusLp.leftMargin = Ui.dp(this, 8);
+        st.addView(status, statusLp);
         root.addView(st, Ui.matchWrap(this, 10));
+        // The status line takes no room while there is nothing to say.
+        st.setVisibility(View.GONE);
+        status.addTextChangedListener(new android.text.TextWatcher()
+        {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) { showStatusRow(); }
+        });
+        statusRow = st;
 
         // The player's own copy of the game: a Steam download or a folder they copied over.
+        // Open until the game files are there, since nothing else works before.
         gameFiles = new GameCard(this, steamHost, REQ_GAME_FOLDER, REQ_FILE_ACCESS);
-        root.addView(gameFiles.build(), Ui.matchWrap(this, 16));
+        root.addView(gameFiles.build(), Ui.matchWrap(this, 14));
+        if (GameFiles.current(this) == null) gameFiles.section.setExpanded(true, false);
 
-        // The on-phone build, as far as it exists: it fetches and checks a compiler, .NET and
-        // Unity's files, and does not touch how Play starts the game. Its screen is Kotlin
-        // (tools/apk/src-kt/dev/mousedroid/build), compiled after this file, hence the name.
-        Button buildOnPhone = Ui.button(this, "Build on this phone (experimental)", false);
-        buildOnPhone.setOnClickListener(v -> startActivity(
+        // The on-phone build. Its screen is Kotlin (tools/apk/src-kt/dev/mousedroid/build),
+        // compiled after this file, hence the name.
+        Ui.Section build = new Ui.Section(this, "Build on this phone", null).link(() -> startActivity(
             new Intent().setClassName(getPackageName(), "dev.mousedroid.build.BuildActivity")));
-        root.addView(buildOnPhone, Ui.matchWrap(this, 16));
-
-        // The sound engine's libraries, which only the player can supply (WwiseFiles).
-        sound = new WwiseCard(this, REQ_WWISE_FOLDER, REQ_WWISE_ACCESS);
-        root.addView(sound.build(), Ui.matchWrap(this, 16));
+        build.summary.setText("Make the game from your game files");
+        root.addView(build.root, Ui.matchWrap(this, SECTION_GAP));
 
         // Steam account + cloud
-        LinearLayout steam = Ui.card(this);
-        root.addView(steam, Ui.matchWrap(this, 16));
-        steam.addView(Ui.text(this, "Steam Cloud saves", 18, Ui.TEXT, true));
-        account = Ui.text(this, "", 14, Ui.DIM, false);
-        steam.addView(account, Ui.matchWrap(this, 4));
+        steamSection = new Ui.Section(this, "Steam Cloud saves", "steam");
+        root.addView(steamSection.root, Ui.matchWrap(this, SECTION_GAP));
+        LinearLayout steam = steamSection.body;
+        account = Ui.text(this, "Sign in to keep this phone's saves in sync with your PC.", 14, Ui.DIM, false);
+        steam.addView(account);
         saves = Ui.text(this, "", 14, Ui.DIM, false);
         steam.addView(saves, Ui.matchWrap(this, 2));
 
@@ -172,27 +217,56 @@ public class LauncherActivity extends Activity
         uploadAfter = check("Upload saves after playing", "upload_after", true);
         steam.addView(uploadAfter);
 
-        // Foldables. Read by the game when it starts (MouseActivity).
-        LinearLayout fold = Ui.card(this);
-        root.addView(fold, Ui.matchWrap(this, 16));
-        fold.addView(Ui.text(this, "Foldables", 18, Ui.TEXT, true));
-        fold.addView(check("Half-folded mode", "tabletop", true), Ui.matchWrap(this, 8));
-        fold.addView(Ui.text(this, "Hold the phone half open like a laptop: the game takes the half above"
-            + " the fold, the on-screen controls the half below it.", 14, Ui.DIM, false));
+        // The built-in sound engine, or Wwise from the player's own files (WwiseFiles).
+        sound = new WwiseCard(this, REQ_WWISE_FOLDER, REQ_WWISE_ACCESS);
+        root.addView(sound.build(), Ui.matchWrap(this, SECTION_GAP));
 
         // Lossless Scaling frame generation, on the player's own Lossless.dll. Read by the game
         // when it starts (shell/FrameGen).
         frameGen = new FrameGenCard(this, prefs, REQ_LOSSLESS_DLL, steamHost);
-        root.addView(frameGen.build(), Ui.matchWrap(this, 16));
+        root.addView(frameGen.build(), Ui.matchWrap(this, SECTION_GAP));
+
+        // Foldables. Read by the game when it starts (MouseActivity).
+        Ui.Section foldSection = new Ui.Section(this, "Foldables", "fold");
+        root.addView(foldSection.root, Ui.matchWrap(this, SECTION_GAP));
+        CheckBox tabletop = check("Half-folded mode", "tabletop", true);
+        tabletop.setOnCheckedChangeListener((v, on) ->
+        {
+            prefs.edit().putBoolean("tabletop", on).apply();
+            foldSection.summary.setText(on ? "Half-folded mode on" : "Half-folded mode off");
+        });
+        foldSection.summary.setText(tabletop.isChecked() ? "Half-folded mode on" : "Half-folded mode off");
+        foldSection.body.addView(tabletop);
+        foldSection.body.addView(Ui.text(this, "Hold the phone half open like a laptop: the game takes the half above"
+            + " the fold, the on-screen controls the half below it.", 14, Ui.DIM, false), Ui.matchWrap(this, 4));
 
         // log
-        LinearLayout logCard = Ui.card(this);
-        root.addView(logCard, Ui.matchWrap(this, 16));
-        logCard.addView(Ui.text(this, "Activity", 14, Ui.DIM, true));
+        logSection = new Ui.Section(this, "Activity", "log");
+        root.addView(logSection.root, Ui.matchWrap(this, SECTION_GAP));
+        logSection.summary.setText("Nothing yet");
         log = Ui.text(this, "", 12, Ui.DIM, false);
         log.setTypeface(android.graphics.Typeface.MONOSPACE);
-        logCard.addView(log, Ui.matchWrap(this, 6));
+        logSection.body.addView(log);
+
         return scroll;
+    }
+
+    private void showStatusRow()
+    {
+        if (statusRow == null) return;
+        boolean any = busy || status.length() > 0;
+        statusRow.setVisibility(any ? View.VISIBLE : View.GONE);
+    }
+
+    private void openCoffee()
+    {
+        if (BUY_ME_A_COFFEE_URL.isEmpty())
+        {
+            Toast.makeText(this, "Coming soon", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(BUY_ME_A_COFFEE_URL))); }
+        catch (Exception e) { LauncherLog.log("No browser to open the link", e); }
     }
 
     private CheckBox check(String label, String key, boolean def)
@@ -211,12 +285,14 @@ public class LauncherActivity extends Activity
         logLines.addLast(line);
         while (logLines.size() > 12) logLines.removeFirst();
         log.setText(String.join("\n", logLines));
+        logSection.summary.setText(line);
     }
 
     private void refresh()
     {
         TokenStore.Credentials c = tokens.read();
-        account.setText(c == null ? "Not signed in. Sign in to sync with your PC saves." : "Signed in as " + c.accountName);
+        steamSection.summary.setText(c == null ? "Not signed in" : "Signed in as " + c.accountName);
+        account.setVisibility(c == null ? View.VISIBLE : View.GONE);
         signIn.setText(c == null ? "Sign in" : "Sign out");
         saves.setText(describeLocalSaves());
         Ui.enable(play, !busy);
@@ -226,6 +302,7 @@ public class LauncherActivity extends Activity
         Ui.enable(syncBefore, c != null);
         Ui.enable(uploadAfter, c != null);
         busyBar.setVisibility(busy ? View.VISIBLE : View.GONE);
+        showStatusRow();
         if (frameGen != null) frameGen.refresh();   // "Last run" changes while the game plays
         if (gameFiles != null) gameFiles.refresh();
         if (sound != null) sound.refresh();

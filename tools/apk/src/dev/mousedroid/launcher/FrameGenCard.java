@@ -73,15 +73,15 @@ final class FrameGenCard
         this.host = host;
     }
 
+    private Ui.Section section;
+
     LinearLayout build()
     {
-        LinearLayout card = Ui.card(activity);
-        card.addView(Ui.text(activity, "Frame generation", 18, Ui.TEXT, true));
-        card.addView(Ui.text(activity, "Lossless Scaling frame generation: shows 2 to 4 frames for every frame the game"
-            + " renders, for smoother motion. It needs Lossless.dll from your own copy of Lossless Scaling on"
-            + " Steam: download it with your Steam sign-in (only that file), or copy it from a PC"
-            + " (steamapps/common/Lossless Scaling) and choose it here.",
-            14, Ui.DIM, false), Ui.matchWrap(activity, 4));
+        section = new Ui.Section(activity, "Frame generation", "framegen");
+        LinearLayout card = section.body;
+        card.addView(Ui.text(activity, "Lossless Scaling shows 2 to 4 frames for every frame the game renders. It needs"
+            + " Lossless.dll from your own copy of Lossless Scaling: get just that file from Steam, or copy it from a"
+            + " PC and choose it.", 14, Ui.DIM, false));
 
         dllLine = Ui.text(activity, "", 14, Ui.TEXT, false);
         card.addView(dllLine, Ui.matchWrap(activity, 10));
@@ -143,7 +143,7 @@ final class FrameGenCard
         lastRun = Ui.text(activity, "", 13, Ui.DIM, false);
         card.addView(lastRun, Ui.matchWrap(activity, 6));
         refresh();
-        return card;
+        return section.root;
     }
 
     private static int clampFlow(int percent) { return Math.max(25, Math.min(100, percent)); }
@@ -197,6 +197,9 @@ final class FrameGenCard
         Ui.enable(performance, on);
         Ui.enable(fp16, on);
         showFlow();
+        String mode = "Off";
+        for (int i = 0; i < MULTIPLIERS.length; i++) if (MULTIPLIERS[i] == multiplier) mode = NAMES[i];
+        section.summary.setText(!on ? "Off" : has ? mode : mode + "  ·  needs Lossless.dll");
 
         String last = null;
         try

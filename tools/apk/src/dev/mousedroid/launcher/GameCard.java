@@ -41,16 +41,16 @@ final class GameCard
         this.accessRequest = accessRequest;
     }
 
+    Ui.Section section;
+
     LinearLayout build()
     {
-        LinearLayout card = Ui.card(activity);
-        card.addView(Ui.text(activity, "Game files", 18, Ui.TEXT, true));
-        card.addView(Ui.text(activity, "This app has no game in it: it needs your own copy of MOUSE: P.I. For Hire."
-            + " Download it from your Steam library (about " + (GameFiles.ABOUT_BYTES >> 30) + " GB), or copy the"
-            + " game's folder from a PC (steamapps/common/MOUSE) onto this phone and choose it.", 14, Ui.DIM, false),
-            Ui.matchWrap(activity, 4));
-        state = Ui.text(activity, "", 14, Ui.TEXT, false);
-        card.addView(state, Ui.matchWrap(activity, 10));
+        section = new Ui.Section(activity, "Game files", "game");
+        LinearLayout card = section.body;
+        state = section.summary;
+        card.addView(Ui.text(activity, "Your own copy of MOUSE: P.I. For Hire. Download it from your Steam library"
+            + " (about " + (GameFiles.ABOUT_BYTES >> 30) + " GB), or copy steamapps/common/MOUSE from a PC and"
+            + " choose that folder.", 14, Ui.DIM, false));
         bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
@@ -71,7 +71,7 @@ final class GameCard
         row.addView(delete, Ui.weight(activity, 8));
         card.addView(row, Ui.matchWrap(activity, 10));
         refresh();
-        return card;
+        return section.root;
     }
 
     void refresh()
@@ -84,22 +84,22 @@ final class GameCard
         if (current != null)
         {
             boolean own = current.equals(chosen);
-            state.setText("Game files: ready" + size(current));
+            state.setText("Ready" + size(current));
             detail.setText((own ? "In the folder you chose: " : "Downloaded from Steam: ") + shown(current));
         }
         else if (chosen != null)
         {
-            state.setText("Game files: the chosen folder cannot be used");
+            state.setText("The chosen folder cannot be used");
             detail.setText(shown(chosen) + "\n" + chosenProblem);
         }
         else if (partial)
         {
-            state.setText("Game files: the download is not finished");
+            state.setText("The download is not finished");
             detail.setText("Download from Steam carries on where it stopped.");
         }
         else
         {
-            state.setText("Game files: not on this phone yet");
+            state.setText("Not on this phone yet");
             detail.setText("");
         }
         detail.setVisibility(detail.getText().length() == 0 ? TextView.GONE : TextView.VISIBLE);
@@ -141,12 +141,12 @@ final class GameCard
 
     private void onDownload()
     {
-        if (downloading) { cancel = true; state.setText("Game files: stopping…"); return; }
+        if (downloading) { cancel = true; state.setText("Stopping…"); return; }
         TokenStore.Credentials c = steam.credentials();
         if (c == null) { steam.signIn(this::onDownload); return; }
         downloading = true;
         cancel = false;
-        state.setText("Game files: connecting to Steam…");
+        state.setText("Connecting to Steam…");
         detail.setText("Keep this screen open. A download that stops carries on where it was.");
         detail.setVisibility(TextView.VISIBLE);
         bar.setProgress(0);
@@ -199,7 +199,7 @@ final class GameCard
                         shown[0] = now;
                     }
                     final double rate = now > startTime ? (done - startBytes) * 1000.0 / (now - startTime) : 0;
-                    final String text = "Game files: " + SteamDepot.megabytes(done) + " of " + SteamDepot.megabytes(total)
+                    final String text = "Downloading: " + SteamDepot.megabytes(done) + " of " + SteamDepot.megabytes(total)
                         + (rate > 0 ? String.format(java.util.Locale.ROOT, "  ·  %.1f MB/s", rate / 1048576.0) : "");
                     final int permille = total > 0 ? (int) (done * 1000 / total) : 0;
                     main.post(() -> { if (downloading && !cancel) { state.setText(text); bar.setProgress(permille); } });
@@ -293,7 +293,7 @@ final class GameCard
             .setMessage("Frees the space the Steam download takes on this phone. Saves are not touched.")
             .setPositiveButton("Delete", (d, w) ->
             {
-                state.setText("Game files: deleting…");
+                state.setText("Deleting…");
                 Ui.enable(download, false);
                 Ui.enable(delete, false);
                 Thread t = new Thread(() ->
