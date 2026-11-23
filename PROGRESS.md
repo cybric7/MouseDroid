@@ -1264,6 +1264,28 @@ A survey of what the game actually uses among the remaining features decided the
 - Nobody has compared it with Wwise by recording: Wwise's own output capture writes nothing on
   Android.
 
+## 2026-11-23 (night): Vorbis codebooks rebuilt from aoTuV
+
+Wwise Vorbis files name their codebooks by number in a fixed list. Until now the engine compiled
+in vgmstream's copy of that list, which ww2ogg once extracted from Wwise. The user chose to
+rebuild it from aoTuV, the encoder the codebooks come from.
+
+- `tools/sound/engine/make_codebooks.py` reads aoTuV 6.03's codebook headers
+  (https://github.com/AO-Yumi/vorbis_aotuv, BSD, pinned at `01157fe`, tag beta6.03-2018), packs
+  each codebook as libvorbis does (`vorbis_staticbook_pack`, ported), and:
+  - `compare`: unpacks vgmstream's list the way the engine did and compares position by position.
+    Result: **all 598 entries bit-identical**, and the list is simply aoTuV's
+    `floor_books.h`, `res_books_uncoupled.h` and `res_books_stereo.h` codebooks in declaration
+    order (812 in all; the 214 5.1 codebooks are not in the list).
+  - `generate`: writes `mse_books.h`, the list in standard Vorbis codebook form, from aoTuV alone.
+- `build_engine.sh` fetches aoTuV and generates the table; vgmstream's table is no longer used
+  (vgmstream's licence stays: the Vorbis setup rebuild and the PTADPCM table are ported from it).
+  The APK's licences folder gains `aotuv-LICENCE.txt`. `vorbis_ww.cpp` copies the standard-form
+  codebook instead of unpacking Wwise's reduced form.
+- Checked on the Fold: ten Vorbis files decode byte-identically before and after; all 2,885 loose
+  files decode, bank media as before (56,385; the 46 cut-short prefetch copies as always). New
+  NO_GAME APK installed; the game starts on it.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.
