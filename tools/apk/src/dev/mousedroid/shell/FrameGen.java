@@ -35,6 +35,33 @@ public final class FrameGen
 
     private static native boolean install(String dll, String statusFile, int multiplier, float flow,
                                           boolean performance, boolean fp16);
+    private static native boolean installPacing();
+    private static native boolean preloadEngine(String libunity);
+
+    /** libmousefg.so, and Unity's engine loaded early from wherever this start takes it (MouseActivity.stageCode). */
+    private static void loadNative(Activity a)
+    {
+        System.loadLibrary("mousefg");
+        preloadEngine(new File(a.getApplicationContext().getApplicationInfo().nativeLibraryDir, "libunity.so").getAbsolutePath());
+    }
+
+    /**
+     * Frame generation off: the same library still gets between Unity and Vulkan, to show the
+     * game's frames evenly spaced at its frame-rate limit (mousefg.cpp, "frame pacing"; the game
+     * tells it the limit through tools/compat/FrameRate.cs). Without it the game's own cap runs.
+     */
+    private static void startPacing(Activity a)
+    {
+        try
+        {
+            loadNative(a);
+            installPacing();
+        }
+        catch (Throwable t)
+        {
+            Log.e(TAG, "frame pacing not started: " + t);
+        }
+    }
 
     private static File dir(Context c)
     {
@@ -88,17 +115,19 @@ public final class FrameGen
         if (multiplier < 2)
         {
             status.delete();
+            startPacing(a);
             return;
         }
         if (!hasDll(a))
         {
             Log.w(TAG, "frame generation is on but there is no Lossless.dll: choose it in the launcher");
             status.delete();
+            startPacing(a);
             return;
         }
         try
         {
-            System.loadLibrary("mousefg");
+            loadNative(a);
             boolean ok = install(dll(a).getAbsolutePath(), status.getAbsolutePath(), Math.min(multiplier, 4),
                 p.getInt(KEY_FLOW, 75) / 100f, p.getBoolean(KEY_PERFORMANCE, true), p.getBoolean(KEY_FP16, true));
             if (ok) fastestRefresh(a);

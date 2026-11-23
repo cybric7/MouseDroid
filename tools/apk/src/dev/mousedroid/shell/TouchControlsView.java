@@ -101,6 +101,7 @@ final class TouchControlsView extends View
                 gameplay = now;
                 if (!editing) releaseAll();
                 invalidate();
+                syncStickViews();
             }
             postDelayed(this, 100);
         }
@@ -113,8 +114,16 @@ final class TouchControlsView extends View
     // So a change only marks the view, and it is drawn on the first screen refresh
     // after the game has finished a new frame (PadState.gameFrame) -- or after
     // MAX_WAIT_NS when the game shows nothing new (loading), so feedback never stalls.
+    //
+    // And while playing each stick is drawn by a small view of its own over this one
+    // (StickView): a moving knob repaints a stick-sized patch, not this whole-screen view.
+    // Repainting the full window at every game frame on a busy GPU delayed the game's own
+    // frames: walking at a 40 fps limit, 35-44 % of them were shown on time against
+    // 82-93 % without the repaint (measured 2026-11-23).
     private static final long MAX_WAIT_NS = 100_000_000L;
-    private boolean redrawWanted, redrawPosted;
+    private boolean redrawWanted, redrawPosted, mainWanted;
+    private final java.util.Set<ControlsLayout.Control> sticksWanted =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private int drawnFrame;
     private long wantedSince;
     private final android.view.Choreographer.FrameCallback redraw = new android.view.Choreographer.FrameCallback()
@@ -128,7 +137,15 @@ final class TouchControlsView extends View
             {
                 drawnFrame = frame;
                 redrawWanted = false;
-                invalidate();
+                if (mainWanted) invalidate();
+                for (ControlsLayout.Control c : sticksWanted)
+                {
+                    StickView v = stickViews.get(c);
+                    if (v != null) v.place();
+                    else invalidate();
+                }
+                mainWanted = false;
+                sticksWanted.clear();
                 return;
             }
             redrawPosted = true;
@@ -136,10 +153,17 @@ final class TouchControlsView extends View
         }
     };
 
-    /** Asks for a redraw, paced to the game's frames (see above). */
-    private void requestRedraw()
+    /** Asks for a redraw of this view, paced to the game's frames (see above). */
+    private void requestRedraw() { request(null); }
+
+    /** Asks for a redraw of one stick, paced to the game's frames (see above). */
+    private void requestStick(ControlsLayout.Control c) { request(c); }
+
+    private void request(ControlsLayout.Control stick)
     {
         if (editing) { invalidate(); return; }
+        if (stick != null && stickViews.containsKey(stick)) sticksWanted.add(stick);
+        else mainWanted = true;
         if (!redrawWanted)
         {
             redrawWanted = true;
@@ -150,6 +174,102 @@ final class TouchControlsView extends View
             redrawPosted = true;
             android.view.Choreographer.getInstance().postFrameCallback(redraw);
         }
+    }
+
+    // -- the sticks' own views -----------------------------------------------
+
+    private final java.util.IdentityHashMap<ControlsLayout.Control, StickView> stickViews =
+        new java.util.IdentityHashMap<>();
+
+    /** One stick, drawn by drawStick in a view the size of the stick and its knob's reach. */
+    private final class StickView extends View
+    {
+        final ControlsLayout.Control c;
+
+        StickView(ControlsLayout.Control c)
+        {
+            super(TouchControlsView.this.getContext());
+            this.c = c;
+            setWillNotDraw(false);
+            setFocusable(false);
+            // Not clickable: touches go on to the controls view underneath, which handles them.
+        }
+
+        /** Where the stick is now (its base follows a floating thumb), and a repaint. */
+        void place()
+        {
+            Stick s = sticks.get(c);
+            boolean active = s != null && s.pointer >= 0;
+            float x = active ? s.cx : cx(c), y = active ? s.cy : cy(c);
+            int half = (int) Math.ceil(reach(c));
+            android.view.ViewGroup.LayoutParams lp = getLayoutParams();
+            if (lp != null && lp.width != 2 * half)
+            {
+                lp.width = lp.height = 2 * half;
+                setLayoutParams(lp);
+            }
+            setTranslationX(x - half);
+            setTranslationY(y - half);
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas)
+        {
+            if (layout == null) return;
+            canvas.translate(-getTranslationX(), -getTranslationY());
+            drawStick(canvas, c, layout.opacity * (c.hidden ? 0.3f : 1f));
+        }
+    }
+
+    /** Half the size of a stick's view: its radius, the knob's at the rim, and the outline. */
+    private float reach(ControlsLayout.Control c)
+    {
+        float r = width(c) / 2f;
+        ControlsLayout.Icon inner = c.activeInnerIcon != null ? c.activeInnerIcon : c.innerIcon;
+        float knob = Math.max(0.42f, inner != null ? inner.scale : 0f);
+        if (c.innerIcon != null) knob = Math.max(knob, c.innerIcon.scale);
+        return r * (1f + knob) + Math.max(1f, c.strokeWidth) * density + 2f;
+    }
+
+    /**
+     * The sticks' views, one per stick of the layout, next to this view in its parent: shown
+     * while playing (in the editor this view draws the sticks itself) and where the sticks are.
+     */
+    private void syncStickViews()
+    {
+        android.view.ViewParent p = getParent();
+        if (!(p instanceof android.view.ViewGroup) || layout == null) return;
+        android.view.ViewGroup parent = (android.view.ViewGroup) p;
+        for (java.util.Iterator<java.util.Map.Entry<ControlsLayout.Control, StickView>> it = stickViews.entrySet().iterator(); it.hasNext(); )
+        {
+            java.util.Map.Entry<ControlsLayout.Control, StickView> e = it.next();
+            if (!layout.controls.contains(e.getKey()) || e.getValue().getParent() != parent)
+            {
+                if (e.getValue().getParent() instanceof android.view.ViewGroup)
+                    ((android.view.ViewGroup) e.getValue().getParent()).removeView(e.getValue());
+                it.remove();
+            }
+        }
+        for (ControlsLayout.Control c : layout.controls)
+        {
+            if (!c.isJoystick()) continue;
+            StickView v = stickViews.get(c);
+            if (v == null)
+            {
+                v = new StickView(c);
+                stickViews.put(c, v);
+                parent.addView(v, parent.indexOfChild(this) + 1, new android.widget.FrameLayout.LayoutParams(1, 1));
+            }
+            boolean show = !editing && shown(c) && getWidth() > 0;
+            v.setVisibility(show ? VISIBLE : GONE);
+            if (show) v.place();
+        }
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh)
+    {
+        super.onSizeChanged(w, h, oldw, oldh);
+        post(this::syncStickViews);
     }
 
     // -- edit state ----------------------------------------------------------
@@ -183,6 +303,7 @@ final class TouchControlsView extends View
         if (selectionListener != null) selectionListener.onSelectionChanged(null);
         applyLook();
         invalidate();
+        syncStickViews();
     }
 
     /** Tells the game how far the view turns per pixel of finger travel. */
@@ -218,7 +339,7 @@ final class TouchControlsView extends View
     ControlsLayout getLayout() { return layout; }
     void setKeySink(KeySink sink) { this.sink = sink; }
     void setSelectionListener(SelectionListener l) { selectionListener = l; }
-    void setEditing(boolean editing) { releaseAll(); this.editing = editing; invalidate(); }
+    void setEditing(boolean editing) { releaseAll(); this.editing = editing; invalidate(); syncStickViews(); }
     ControlsLayout.Control getSelected() { return selected; }
 
     /** Lets go of everything this view is holding down. */
@@ -232,6 +353,7 @@ final class TouchControlsView extends View
         pressed.clear();
         PadState.releaseAll();
         invalidate();
+        syncStickViews();
     }
 
     @Override protected void onAttachedToWindow()
@@ -239,6 +361,7 @@ final class TouchControlsView extends View
         super.onAttachedToWindow();
         removeCallbacks(modePoll);
         post(modePoll);
+        post(this::syncStickViews);
     }
 
     @Override protected void onDetachedFromWindow()
@@ -385,24 +508,23 @@ final class TouchControlsView extends View
                     if (gameplay) startLook(id, x, y, false);
                 }
                 owner.put(id, c);
-                requestRedraw();
+                if (c.isJoystick()) requestStick(c);
+                else requestRedraw();
                 return true;
             }
             case MotionEvent.ACTION_MOVE:
             {
                 // Only a stick looks different after a move (a D-pad redraws itself
                 // when its arrow changes); a finger turning the view changes nothing on it.
-                boolean moved = false;
                 for (int i = 0; i < e.getPointerCount(); i++)
                 {
                     int id = e.getPointerId(i);
                     ControlsLayout.Control c = owner.get(id);
-                    if (c != null && c.isJoystick()) { moveStick(c, e.getX(i), e.getY(i)); moved = true; }
+                    if (c != null && c.isJoystick()) { moveStick(c, e.getX(i), e.getY(i)); requestStick(c); }
                     else if (c != null && c.isDpad()) moveArrow(c, e.getX(i), e.getY(i));
                     Look look = looks.get(id);
                     if (look != null) moveLook(look, e.getX(i), e.getY(i));
                 }
-                if (moved) requestRedraw();
                 return true;
             }
             case MotionEvent.ACTION_UP:
@@ -418,7 +540,8 @@ final class TouchControlsView extends View
                     else if (c.isDpad()) setArrow(c, -1);
                     else if (!stillHeld(c)) release(c);
                 }
-                requestRedraw();
+                if (c != null && c.isJoystick()) requestStick(c);
+                else requestRedraw();
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
@@ -684,7 +807,7 @@ final class TouchControlsView extends View
         {
             if (!shown(c)) continue;
             float a = layout.opacity * (c.hidden ? 0.3f : 1f);
-            if (c.isJoystick()) drawStick(canvas, c, a);
+            if (c.isJoystick()) { if (editing || !stickViews.containsKey(c)) drawStick(canvas, c, a); }
             else if (c.isDpad()) drawDpad(canvas, c, a);
             else drawButton(canvas, c, a);
             if (editing && c == selected)

@@ -12,6 +12,9 @@
 // Android obeys, a target frame rate: refresh / vSyncCount while VSync is on, the display's
 // highest refresh rate for "unlimited". The vSyncCount itself is still passed on, so the game
 // reads back what it set (its settings menu labels the steps from it).
+//
+// That rate then goes to the shell's frame pacer (Apply), which spaces the frames evenly; Unity's
+// own cap alone showed them 16-50 ms apart at 40.
 using UnityEngine;
 
 namespace MouseDroid
@@ -34,16 +37,64 @@ namespace MouseDroid
             Apply();
         }
 
+        static int _applied = int.MinValue;
+        static bool _paced;
+
         static void Apply()
         {
             int refresh = HighestRefreshRate();
             int fps = _vsync > 0 ? Mathf.Max(1, Mathf.RoundToInt((float)refresh / Mathf.Clamp(_vsync, 1, 4)))
                     : _target > 0 ? _target
                     : refresh;
-            if (Application.targetFrameRate != fps)
+            fps = Mathf.Min(fps, refresh);
+            if (fps == _applied) return;
+            _applied = fps;
+            // Even spacing: the shell's frame pacer (libmousefg.so, see mousefg.cpp "frame pacing")
+            // shows a frame every 1/fps s and holds the game to that rhythm. Unity's own cap is a
+            // CPU timer that follows a late frame with early ones, so with the pacer on it is lifted
+            // to the screen's rate; without the pacer (frame generation on, no presentation timing)
+            // it is the cap.
+            _paced = SetPacing(1_000_000_000L / fps);
+            Application.targetFrameRate = _paced ? refresh : fps;
+            Debug.LogWarning("MouseDroid: frame rate " + fps + (_paced ? " (paced)" : " (Unity's cap)") + "; game asked vSyncCount "
+                + _vsync + ", target " + _target + "; display " + refresh + " Hz");
+        }
+
+        /// For comparing (tools/urp.sh "pace=0|1"): off leaves the frame rate to Unity's own cap.
+        public static string DebugPacing(bool on)
+        {
+            int fps = _applied;
+            if (fps <= 0) return "no frame rate set yet";
+            _paced = on && SetPacing(1_000_000_000L / fps);
+            if (!on) SetPacing(0);
+            Application.targetFrameRate = _paced ? HighestRefreshRate() : fps;
+            return "frame rate " + fps + (_paced ? " paced" : " Unity's cap") + ", Unity target " + Application.targetFrameRate;
+        }
+
+        /// For comparing (tools/urp.sh "lead=<ms>"): a fixed lead for the pacer, or -1 to let it learn.
+        public static string DebugLead(float ms)
+        {
+            try { mousefg_set_pacing_lead(ms < 0 ? -1 : (long)(ms * 1e6f)); return "pacing lead " + (ms < 0 ? "learnt" : ms + " ms"); }
+            catch (System.Exception e) { return "no frame pacer (" + e.GetType().Name + ")"; }
+        }
+
+        [System.Runtime.InteropServices.DllImport("mousefg")]
+        static extern int mousefg_set_frame_interval(long ns);
+
+        [System.Runtime.InteropServices.DllImport("mousefg")]
+        static extern void mousefg_set_pacing_lead(long ns);
+
+        static bool _noPacer;
+
+        static bool SetPacing(long intervalNs)
+        {
+            if (_noPacer) return false;
+            try { return mousefg_set_frame_interval(intervalNs) != 0; }
+            catch (System.Exception e)
             {
-                Application.targetFrameRate = fps;
-                Debug.LogWarning("MouseDroid: frame rate " + fps + " (game asked vSyncCount " + _vsync + ", target " + _target + "; display " + refresh + " Hz)");
+                _noPacer = true;
+                Debug.LogWarning("MouseDroid: no frame pacer (" + e.GetType().Name + ")");
+                return false;
             }
         }
 

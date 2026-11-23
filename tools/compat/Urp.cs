@@ -6,6 +6,8 @@
 //   scale=0.7       render scale                   (SetRenderScale)
 //   fps=30          Application.targetFrameRate    (-1 = platform default)
 //   vsync=2         QualitySettings.vSyncCount
+//   pace=0 | pace=1 frame pacing off / on at the game's current limit (FrameRate.cs, mousefg.cpp)
+//   lead=8          the pacer's lead in ms, fixed (-1: learnt again)
 //   <property>=<v>  any other bool / int / float / enum property of the asset
 // The answer goes to files/dump/urp.txt and to the log. Reflection only: this assembly
 // does not reference the pipeline's own assembly.
@@ -35,6 +37,10 @@ namespace MouseDroid
                         Application.targetFrameRate = int.Parse(tok.Substring(4));
                     else if (tok.StartsWith("vsync="))
                         QualitySettings.vSyncCount = int.Parse(tok.Substring(6));
+                    else if (tok.StartsWith("lead="))
+                        sb.AppendLine(FrameRate.DebugLead(float.Parse(tok.Substring(5), CultureInfo.InvariantCulture)));
+                    else if (tok.StartsWith("pace="))
+                        sb.AppendLine(FrameRate.DebugPacing(tok.Substring(5) == "1"));
                     else if (tok.StartsWith("vol="))
                         t.GetMethod("SetVolumetricLightingEnabled", All).Invoke(asset, new object[] { tok.Substring(4) == "1" });
                     else if (tok.StartsWith("scale="))

@@ -218,6 +218,141 @@ void status(const char* fmt, ...) {
 
 bool active() { return g.device_ok && !g.failed.load(std::memory_order_relaxed); }
 
+// ---- frame pacing (frame generation off) ---------------------------------------------------------
+// Unity on Android caps its frame rate with a timer on the CPU that makes up for a late frame with
+// early ones, and hands frames to the screen whenever the GPU is done: at a 40 fps cap the frames
+// were shown 16-50 ms apart. Unity's own pacer (Swappy, "Optimized Frame Pacing") is a library its
+// Gradle build compiles in, which this port does not have. So this does what Swappy does on
+// Vulkan: every frame gets a time to be shown (VK_GOOGLE_display_timing) on an even grid of the
+// game's frame interval, and Unity's render thread is held in vkQueuePresentKHR until the slot
+// before it, so the game itself runs at that rhythm (its CPU cap is lifted, FrameRate.cs).
+//
+// The lead: how much later than its slot a frame is asked to be shown, i.e. how much more than one
+// interval the GPU and the screen get. It goes up at once when the screen reports a frame shown
+// later than asked, beyond the screen's own delay (to what that frame needed, at most one
+// interval), and down 1 ms per 5 s without one. So a busy GPU gets a deeper queue (one more
+// swapchain image is asked for) instead of frames shown whenever they are done. A frame handed over too late even for that starts a new grid.
+// (Tried and dropped: timing each frame from when the one before was really shown. With the game
+// held until that report there is too little overlap; the title screen fell from 40 to 35 fps.)
+// The interval comes from the game's frame-rate setting (mousefg_set_frame_interval).
+struct Pace {
+    bool installed = false;               // the hook is in, for pacing only
+    bool timing = false;                  // the device has VK_GOOGLE_display_timing
+    std::atomic<int64_t> interval_ns{0};  // 0: not paced
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    PFN_vkGetPastPresentationTimingGOOGLE past = nullptr;
+    int64_t last_slot = 0;
+    uint32_t next_id = 1;
+    int64_t lead = 0;
+    bool lead_wanted = false;
+    int64_t lead_fixed = -1;              // >= 0: set by hand (tools/urp.sh lead=), no learning
+    // The screen shows a frame a little after the time asked for even when it was ready in time
+    // (about one refresh here): the smallest delay of the last few seconds is that, not lateness.
+    int64_t screen_delay = -1, delay_min = -1;
+    int64_t used_lead[64] = {};           // per present id
+    // for the log every 5 s
+    uint64_t last_actual = 0;
+    int64_t stats_start = 0;
+    uint32_t shown = 0, off = 0, late = 0, rebased = 0;
+    double gap_min = 0, gap_max = 0;
+} pace;
+
+constexpr int64_t LeadStepDown = 1'000'000;
+
+int64_t now_ns() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return int64_t(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+}
+
+void sleep_until_ns(int64_t t) {
+    timespec ts{time_t(t / 1'000'000'000), long(t % 1'000'000'000)};
+    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr);
+}
+
+void pace_stats(VkDevice device, int64_t interval) {
+    VkPastPresentationTimingGOOGLE done[16];
+    uint32_t n = 16;
+    if (pace.past && pace.past(device, pace.swapchain, &n, done) >= 0) {
+        for (uint32_t i = 0; i < n; ++i) {
+            const uint64_t at = done[i].actualPresentTime;
+            if (!at) continue;
+            const int64_t delay = int64_t(at) - int64_t(done[i].desiredPresentTime);
+            if (delay >= 0 && (pace.delay_min < 0 || delay < pace.delay_min)) pace.delay_min = delay;
+            if (pace.screen_delay >= 0 && delay > pace.screen_delay + 3'000'000) {
+                // Later than the screen's own delay explains: the frame was not ready in time.
+                const int64_t slot = int64_t(done[i].desiredPresentTime) - pace.used_lead[done[i].presentID % 64];
+                const int64_t need = std::min(int64_t(at) - slot - pace.screen_delay + 1'000'000, interval);
+                if (need > pace.lead) pace.lead = need;
+                pace.lead_wanted = true;
+                ++pace.late;
+            }
+            if (pace.last_actual && at > pace.last_actual) {
+                const double gap = double(at - pace.last_actual) / 1e6, want = double(interval) / 1e6;
+                if (pace.shown == 0 || gap < pace.gap_min) pace.gap_min = gap;
+                if (gap > pace.gap_max) pace.gap_max = gap;
+                if (gap < want - 2.0 || gap > want + 2.0) ++pace.off;
+                ++pace.shown;
+            }
+            pace.last_actual = at;
+        }
+    }
+    const int64_t now = now_ns();
+    if (!pace.stats_start) pace.stats_start = now;
+    if (now - pace.stats_start < 5'000'000'000) return;
+    if (pace.shown)
+        LOGI("paced at %.1f ms: %u frames shown, %.1f fps, gaps %.1f-%.1f ms, %u off the interval, %u later than asked, "
+             "%u new grids, lead %.1f ms, screen delay %.1f ms",
+             double(interval) / 1e6, pace.shown, pace.shown * 1e9 / double(now - pace.stats_start), pace.gap_min,
+             pace.gap_max, pace.off, pace.late, pace.rebased, double(pace.lead) / 1e6, double(pace.screen_delay) / 1e6);
+    if (pace.delay_min >= 0) pace.screen_delay = pace.delay_min;
+    pace.delay_min = -1;
+    if (!pace.lead_wanted) pace.lead = std::max<int64_t>(0, pace.lead - LeadStepDown);
+    pace.lead_wanted = false;
+    pace.stats_start = now;
+    pace.shown = pace.off = pace.late = pace.rebased = 0;
+    pace.gap_min = pace.gap_max = 0;
+}
+
+VkResult pace_present(VkQueue queue, const VkPresentInfoKHR* info) {
+    const int64_t interval = pace.interval_ns.load(std::memory_order_relaxed);
+    if (!pace.timing || interval <= 0 || info->swapchainCount != 1 || info->pSwapchains[0] != pace.swapchain) {
+        pace.last_slot = 0;
+        pace.last_actual = 0;   // the statistics start again with the next paced frame
+        std::scoped_lock lock{g.queue_mutex};
+        return vk.QueuePresentKHR(queue, info);
+    }
+    int64_t now = now_ns();
+    // The previous frame's slot comes first: hold the game until then.
+    if (pace.last_slot > now + 2 * interval) pace.last_slot = 0;   // the interval got shorter
+    if (pace.last_slot > now) {
+        sleep_until_ns(pace.last_slot);
+        now = now_ns();
+    }
+    if (pace.lead_fixed >= 0) pace.lead = pace.lead_fixed;
+    if (pace.lead > interval) pace.lead = interval;
+    // The next slot of the grid, unless the frame comes too late even for its lead: a new grid.
+    int64_t slot = pace.last_slot ? pace.last_slot + interval : 0;
+    if (!slot || slot + pace.lead < now + 2'000'000) {
+        if (slot) ++pace.rebased;
+        slot = now + interval;
+    }
+    const uint32_t id = pace.next_id++;
+    pace.used_lead[id % 64] = pace.lead;
+    VkPresentTimeGOOGLE when{id, uint64_t(slot + pace.lead)};
+    VkPresentTimesInfoGOOGLE times{VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, info->pNext, 1, &when};
+    VkPresentInfoKHR timed = *info;
+    timed.pNext = &times;
+    VkResult r;
+    {
+        std::scoped_lock lock{g.queue_mutex};
+        r = vk.QueuePresentKHR(queue, &timed);
+    }
+    pace.last_slot = slot;
+    pace_stats(g.device, interval);
+    return r;
+}
+
 // ---- pacer --------------------------------------------------------------------------------------
 void present_one(Slot& s, uint32_t index, VkSemaphore wait) {
     VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -729,6 +864,7 @@ VkResult passthrough_present(VkQueue queue, const VkPresentInfoKHR* info) {
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL hk_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info) {
+    if (pace.installed) return pace_present(queue, info);
     if (!active() || info->swapchainCount != 1 || info->pSwapchains[0] != g.swapchain || g.images.empty() ||
         info->pImageIndices[0] >= g.images.size()) {
         return passthrough_present(queue, info);
@@ -960,6 +1096,17 @@ VKAPI_ATTR VkResult VKAPI_CALL hk_CreateSwapchainKHR(VkDevice device, const VkSw
                                                       const VkAllocationCallbacks* alloc, VkSwapchainKHR* swapchain) {
     VkSwapchainCreateInfoKHR ci = *create;
     uint32_t min_images = 2;
+    if (pace.installed && pace.timing && device == g.device) {
+        // Room for the frame the lead keeps waiting (see Pace).
+        PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR get_caps =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(
+                real_gipa(g.instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
+        VkSurfaceCapabilitiesKHR caps{};
+        ci.minImageCount += 1;
+        if (get_caps && get_caps(g.phys, ci.surface, &caps) == VK_SUCCESS && caps.maxImageCount &&
+            ci.minImageCount > caps.maxImageCount)
+            ci.minImageCount = caps.maxImageCount;
+    }
     if (active()) {
         // The old swapchain's frames are shown (or dropped) first.
         flush_pacer();
@@ -985,6 +1132,14 @@ VKAPI_ATTR VkResult VKAPI_CALL hk_CreateSwapchainKHR(VkDevice device, const VkSw
         }
     }
     const VkResult r = vk.CreateSwapchainKHR(device, &ci, alloc, swapchain);
+    if (pace.installed && r == VK_SUCCESS && device == g.device) {
+        // A new screen (size change, back from the background): a new grid, new statistics.
+        pace.swapchain = *swapchain;
+        pace.last_slot = 0;
+        pace.last_actual = 0;
+        pace.next_id = 1;
+        LOGI("pacing swapchain %ux%u, %u images asked", ci.imageExtent.width, ci.imageExtent.height, ci.minImageCount);
+    }
     if (r != VK_SUCCESS || !active()) return r;
     uint32_t count = 0;
     vk.GetSwapchainImagesKHR(device, *swapchain, &count, nullptr);
@@ -1020,6 +1175,7 @@ VKAPI_ATTR VkResult VKAPI_CALL hk_CreateSwapchainKHR(VkDevice device, const VkSw
 
 VKAPI_ATTR void VKAPI_CALL hk_DestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
                                                   const VkAllocationCallbacks* alloc) {
+    if (pace.installed && swapchain == pace.swapchain) pace.swapchain = VK_NULL_HANDLE;
     if (g.device_ok) {
         flush_pacer();
         if (swapchain == g.swapchain && swapchain != VK_NULL_HANDLE) {
@@ -1052,6 +1208,37 @@ VKAPI_ATTR VkResult VKAPI_CALL hk_CreateDevice(VkPhysicalDevice phys, const VkDe
     std::vector<VkExtensionProperties> available(count);
     enumerate(phys, nullptr, &count, available.data());
     available.resize(count);
+
+    if (pace.installed) {
+        // Pacing only: Unity's device, plus presentation timing when the platform has it.
+        std::vector<const char*> names(create->ppEnabledExtensionNames,
+                                       create->ppEnabledExtensionNames + create->enabledExtensionCount);
+        bool want = has(available, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+        for (const char* have : names)
+            if (!strcmp(have, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME)) want = false; // already there
+        bool timing = !want ? has(available, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) : true;
+        if (want) names.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+        VkDeviceCreateInfo ci = *create;
+        ci.enabledExtensionCount = uint32_t(names.size());
+        ci.ppEnabledExtensionNames = names.data();
+        VkResult r = real(phys, &ci, alloc, device);
+        if (r != VK_SUCCESS && want) {
+            timing = false;
+            r = real(phys, create, alloc, device);
+        }
+        if (r != VK_SUCCESS) return r;
+        g.phys = phys;
+        g.device = *device;
+        if (!real_gdpa) real_gdpa = reinterpret_cast<PFN_vkGetDeviceProcAddr>(real_gipa(g.instance, "vkGetDeviceProcAddr"));
+#define X(n) vk.n = reinterpret_cast<PFN_vk##n>(real_gdpa(*device, "vk" #n));
+        DEV_FUNCS(X) DEV_FUNCS_OPTIONAL(X)
+#undef X
+        pace.past = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
+            real_gdpa(*device, "vkGetPastPresentationTimingGOOGLE"));
+        pace.timing = timing && vk.QueuePresentKHR && vk.CreateSwapchainKHR;
+        LOGI(pace.timing ? "frame pacing: on (presentation timing)" : "frame pacing: off (no presentation timing)");
+        return r;
+    }
 
     // Sharing images and sync files with the engine's device. The first two decide; the rest are
     // what they are built on (part of Vulkan 1.1, named for drivers that still want them named).
@@ -1120,6 +1307,8 @@ VKAPI_ATTR VkResult VKAPI_CALL hk_CreateDevice(VkPhysicalDevice phys, const VkDe
 VKAPI_ATTR void VKAPI_CALL hk_DestroyDevice(VkDevice device, const VkAllocationCallbacks* alloc) {
     PFN_vkDestroyDevice real = vk.DestroyDevice;
     if (device == g.device && device != VK_NULL_HANDLE) {
+        pace.timing = false;
+        pace.swapchain = VK_NULL_HANDLE;
         if (g.pacer.joinable()) {
             flush_pacer();
             {
@@ -1308,4 +1497,52 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_mousedroid_shell_FrameGen_install
     }
     status("starting: %dx", cfg.multiplier);
     return JNI_TRUE;
+}
+
+// The APK without an engine (NO_GAME=1) has libunity.so in app storage, reachable only by its
+// path (MouseActivity.stageCode); once it is loaded that way, the bare name used below finds it.
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_mousedroid_shell_FrameGen_preloadEngine(JNIEnv* env, jclass, jstring path) {
+    if (dlopen("libunity.so", RTLD_NOW | RTLD_NOLOAD)) return JNI_TRUE;
+    if (dlopen("libunity.so", RTLD_NOW)) return JNI_TRUE;
+    const char* chars = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
+    void* h = chars ? dlopen(chars, RTLD_NOW) : nullptr;
+    if (!h) LOGW("libunity.so not loaded from %s: %s", chars ? chars : "?", dlerror());
+    if (chars) env->ReleaseStringUTFChars(path, chars);
+    return h ? JNI_TRUE : JNI_FALSE;
+}
+
+// Frame generation off: the same way in, for frame pacing only (see Pace).
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_mousedroid_shell_FrameGen_installPacing(JNIEnv*, jclass) {
+    if (pace.installed) return JNI_TRUE;
+    if (!dlopen("libunity.so", RTLD_NOW)) {
+        LOGW("frame pacing: libunity.so did not load early (%s)", dlerror());
+        return JNI_FALSE;
+    }
+    Patch patch{"libunity.so", "dlsym", reinterpret_cast<void*>(hk_dlsym), 0};
+    pace.installed = true; // before the patch: the first Vulkan lookup may come at once
+    dl_iterate_phdr(patch_library, &patch);
+    if (patch.patched == 0) {
+        pace.installed = false;
+        LOGW("frame pacing: the game engine's Vulkan loader was not found");
+        return JNI_FALSE;
+    }
+    LOGI("frame pacing: hooked");
+    return JNI_TRUE;
+}
+
+// For comparing (tools/urp.sh lead=<ms>): a fixed lead, or < 0 to learn it again.
+extern "C" __attribute__((visibility("default"))) void mousefg_set_pacing_lead(int64_t ns) {
+    pace.lead_fixed = ns;
+    if (ns < 0) pace.lead = 0;
+    LOGI("frame pacing: lead %s", ns < 0 ? "learnt" : "fixed");
+}
+
+// Called by the game (tools/compat/FrameRate.cs, P/Invoke) whenever its frame-rate limit changes:
+// the time between two frames on screen, 0 for none. Answers whether frames will be paced, i.e.
+// whether the game should lift its own CPU cap.
+extern "C" __attribute__((visibility("default"))) int mousefg_set_frame_interval(int64_t ns) {
+    pace.interval_ns.store(ns > 0 ? ns : 0, std::memory_order_relaxed);
+    const bool on = pace.installed && pace.timing && ns > 0;
+    LOGI("frame pacing: interval %.2f ms -> %s", double(ns) / 1e6, on ? "paced" : "not paced");
+    return on ? 1 : 0;
 }

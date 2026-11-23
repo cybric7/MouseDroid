@@ -1328,7 +1328,52 @@ window redrew at the panel's 120 Hz, and the overlay counts every frame of the a
 - Measured holding the stick: controls 262 frames vs. game 283; overlay reads 40. Look-drag: no
   controls frames.
 - Not fixed, noticed: the game's own frames at a 40 limit are not evenly spaced (mostly 20-25 ms,
-  some 42-50 ms).
+  some 42-50 ms). Fixed next, below.
+
+### Frame pacing (same day)
+
+Unity's Android cap is a CPU timer that follows a late frame with early ones, and Unity's real
+pacer (Swappy, "Optimized Frame Pacing") is `libswappywrapper.so`, which Unity's Gradle build
+compiles from `androidx.games:games-frame-pacing`. Neither is available here (only a descriptor of
+2.1.2 in the Gradle cache). So `libmousefg.so` (tools/framegen/mousefg.cpp, section "frame
+pacing") now also runs with frame generation off, in a pacing-only mode:
+- `FrameGen.start` -> `startPacing` -> `installPacing()`: the same GOT patch of libunity's `dlsym`.
+  `preloadEngine(path)` first loads libunity.so by path: in the NO_GAME APK it is only reachable
+  through MouseActivity's link folder, so `dlopen("libunity.so")` by name failed (frame
+  generation itself had the same latent problem there; that path is untested since).
+- Device creation adds `VK_GOOGLE_display_timing`; one more swapchain image is asked for.
+- `vkQueuePresentKHR`: frames get desired present times on an even grid of the interval; Unity's
+  render thread is held until the previous slot. Lead (extra time beyond one interval) learnt from
+  `vkGetPastPresentationTimingGOOGLE`: up when a frame is shown later than asked beyond the
+  screen's own delay (~1 refresh, measured as the window's minimum), down 1 ms per 5 s. A frame
+  too late even for the lead starts a new grid. Log: `MouseFG: paced at ...` every 5 s.
+- `FrameRate.cs` calls `mousefg_set_frame_interval` (P/Invoke "mousefg"); when it answers "paced",
+  Unity's own cap is lifted to the display rate. Frame generation on (or no display timing):
+  Unity's cap as before.
+- Tried and dropped: desired time = previous frame's real present time + interval, with the game
+  held until that report: too little overlap, the title screen fell to 35 fps.
+- Debug: `tools/urp.sh "pace=0|1"` (A/B at the same spot) and `"lead=<ms>"` (-1 = learn).
+
+The on-screen controls also mattered: repainting the full-screen controls window at every game
+frame while the stick moved delayed the game's frames (walking paced: 35-44 % on time, 82-93 %
+with stick redraws disabled; frame-rate hints/touch boost off made no difference). Each stick is
+now drawn by its own small `StickView` next to TouchControlsView (sized to the stick's reach,
+moved by translation, repainted alone); the main view draws sticks only in the editor.
+
+Measured at a 40 limit (% of frames 25 ms apart, SurfaceFlinger timestats, A/B by `pace=`):
+
+| | Unity's cap | paced |
+|---|---|---|
+| title screen | ~64 % (20/29 ms spread) | 100 % |
+| gameplay, standing | 29-30 % | 95-97 % |
+| turning (look drag) | 30-36 % | 98-100 % |
+| stick held, walking back | 31-39 % | 100 % |
+| stick held, walking forward (GPU at 100 %, ~37.7 fps) | 30-35 % | 57 % |
+| thumb sliding on the stick all the time | 29-33 % | 48-57 % |
+
+Where the GPU cannot render 40 fps no pacing makes it even: a lower limit (30) or render scale
+is the remedy there. The lead costs up to one frame interval of latency while it is high (it is
+high after loading screens and comes down over ~2 minutes).
 
 ## Known open issues
 
