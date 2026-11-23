@@ -60,6 +60,8 @@ final class ControlsLayout
     static final float BUTTON_DP = 48f;
     /** A joystick's diameter at scale 1, in dp. */
     static final float JOYSTICK_DP = 120f;
+    /** The menu arrows' diameter at scale 1, in dp. */
+    static final float DPAD_DP = 128f;
     /** Degrees the view turns per dp of finger travel, unless the player changed it. */
     static final float DEFAULT_LOOK = 0.22f;
 
@@ -179,9 +181,13 @@ final class ControlsLayout
         boolean defHidden;
         /** Added by the player in the editor rather than by the layout. */
         boolean added;
+        /** Shown only outside gameplay (the menu arrows). */
+        boolean menuOnly;
 
         boolean isJoystick() { return "joystick".equals(type); }
-        boolean rebound() { return !isJoystick() && code != null && !code.equals(defCode); }
+        /** Four arrows in one control: the gamepad's D-pad. */
+        boolean isDpad() { return "dpad".equals(type); }
+        boolean rebound() { return !isJoystick() && !isDpad() && code != null && !code.equals(defCode); }
 
         void setCode(String newCode)
         {
@@ -198,7 +204,7 @@ final class ControlsLayout
          */
         boolean showsInMenu()
         {
-            return "A".equals(code) || "B".equals(code) || "Start".equals(code);
+            return menuOnly || "A".equals(code) || "B".equals(code) || "Start".equals(code);
         }
 
         String caption(boolean gameplay)
@@ -264,6 +270,7 @@ final class ControlsLayout
             }
         }
         if (!layout.themed) layout.builtIn();
+        layout.addMenuArrows();
         layout.addExtras(context);
         // Half folded, the area under the fold is the controller: a wide, low
         // screen of its own, much like a phone's. The layout is laid into it
@@ -290,7 +297,7 @@ final class ControlsLayout
         controls.removeAll(extras);
         for (Control c : controls)
         {
-            if (!c.isJoystick()) c.setCode(c.defCode);
+            if (!c.isJoystick() && !c.isDpad()) c.setCode(c.defCode);
             c.x = c.defX;
             c.y = c.defY;
             c.scale = c.defScale;
@@ -419,7 +426,7 @@ final class ControlsLayout
             JSONObject keys = root.optJSONObject("keys");
             if (keys != null)
                 for (Control c : controls)
-                    if (!c.isJoystick() && !c.added && keys.has(c.id)) c.setCode(keys.optString(c.id, c.code));
+                    if (!c.isJoystick() && !c.isDpad() && !c.added && keys.has(c.id)) c.setCode(keys.optString(c.id, c.code));
             JSONObject profiles = root.optJSONObject("profiles");
             JSONObject mine = profiles != null ? profiles.optJSONObject(profile) : null;
             if (mine == null) return;
@@ -482,6 +489,28 @@ final class ControlsLayout
         // A second fire button under the left hand, for firing while the right
         // thumb is busy aiming; off until the player wants it.
         button("fire2", "RT", 0.060f, 0.560f, 1.2f).hidden = true;
+    }
+
+    /**
+     * Arrows for the menus, whatever the layout: menus are touched directly,
+     * but a few screens only listen to the D-pad -- the screen borders
+     * (Settings, and the first-run setup) and the lockpicking minigame, which
+     * the game opens as a window over play, so it counts as a menu here too.
+     * In play the D-pad is the power-up / dynamite / light / map buttons.
+     * Bottom left: where the move stick is in play, free in the menus.
+     */
+    private void addMenuArrows()
+    {
+        Control c = new Control();
+        c.id = "menu-arrows";
+        c.type = "dpad";
+        c.shape = "circle";
+        c.menuOnly = true;
+        c.x = 0.11f;
+        c.y = 0.85f;
+        c.scale = 1f;
+        c.fill = 0x40000000;
+        controls.add(c);
     }
 
     private Control button(String id, String code, float x, float y, float scale)

@@ -32,6 +32,11 @@ import java.util.List;
 // touch there that hits no button goes nowhere (the game's picture is not
 // under it).
 //
+// Outside gameplay a D-pad ("menu arrows") is shown as well, for the screens
+// that only listen to it: the screen borders and the lockpicking minigame. A
+// finger on it presses the arrow it is over and can slide to another one;
+// holding it holds the arrow.
+//
 // The same view is the editor. In edit mode nothing is pressed: a touch picks
 // a control up and moves it, a second finger pinches it bigger or smaller.
 final class TouchControlsView extends View
@@ -79,6 +84,9 @@ final class TouchControlsView extends View
     private final SparseArray<Look> looks = new SparseArray<>();
     private final List<ControlsLayout.Control> pressed = new ArrayList<>();
     private final java.util.IdentityHashMap<ControlsLayout.Control, Stick> sticks =
+        new java.util.IdentityHashMap<>();
+    /** The arrow each D-pad holds down: a PadState D-pad bit (0 up, 1 down, 2 left, 3 right). */
+    private final java.util.IdentityHashMap<ControlsLayout.Control, Integer> arrows =
         new java.util.IdentityHashMap<>();
 
     // The game says whether it is being played or showing a menu; asked a few
@@ -172,6 +180,7 @@ final class TouchControlsView extends View
     {
         for (ControlsLayout.Control c : new ArrayList<>(pressed)) release(c);
         for (ControlsLayout.Control c : new ArrayList<>(sticks.keySet())) endStick(c);
+        for (ControlsLayout.Control c : new ArrayList<>(arrows.keySet())) setArrow(c, -1);
         owner.clear();
         looks.clear();
         pressed.clear();
@@ -205,17 +214,20 @@ final class TouchControlsView extends View
     {
         if (editing) return true;
         if (c.hidden) return false;
+        if (c.menuOnly) return !gameplay;
         return gameplay || c.showsInMenu();
     }
 
     private float height(ControlsLayout.Control c)
     {
-        return (c.isJoystick() ? ControlsLayout.JOYSTICK_DP : ControlsLayout.BUTTON_DP) * c.scale * density;
+        float dp = c.isJoystick() ? ControlsLayout.JOYSTICK_DP
+            : c.isDpad() ? ControlsLayout.DPAD_DP : ControlsLayout.BUTTON_DP;
+        return dp * c.scale * density;
     }
 
     private float width(ControlsLayout.Control c)
     {
-        return c.isJoystick() ? height(c) : height(c) * c.aspect;
+        return c.isJoystick() || c.isDpad() ? height(c) : height(c) * c.aspect;
     }
 
     private float cx(ControlsLayout.Control c) { return c.x * getWidth(); }
@@ -312,6 +324,12 @@ final class TouchControlsView extends View
                     return action != MotionEvent.ACTION_DOWN;
                 }
                 if (c.isJoystick()) startStick(c, id, x, y);
+                else if (c.isDpad())
+                {
+                    // One finger per D-pad: a second one is ignored.
+                    if (stillHeld(c)) return true;
+                    moveArrow(c, x, y);
+                }
                 else
                 {
                     press(c);
@@ -328,6 +346,7 @@ final class TouchControlsView extends View
                     int id = e.getPointerId(i);
                     ControlsLayout.Control c = owner.get(id);
                     if (c != null && c.isJoystick()) moveStick(c, e.getX(i), e.getY(i));
+                    else if (c != null && c.isDpad()) moveArrow(c, e.getX(i), e.getY(i));
                     Look look = looks.get(id);
                     if (look != null) moveLook(look, e.getX(i), e.getY(i));
                 }
@@ -343,6 +362,7 @@ final class TouchControlsView extends View
                 if (c != null)
                 {
                     if (c.isJoystick()) endStick(c);
+                    else if (c.isDpad()) setArrow(c, -1);
                     else if (!stillHeld(c)) release(c);
                 }
                 invalidate();
@@ -477,6 +497,47 @@ final class TouchControlsView extends View
         s.dx = s.dy = 0f;
     }
 
+    /**
+     * The arrow under a finger on a D-pad: by the direction from its centre,
+     * whichever axis is further out. The middle presses nothing, and the
+     * finger may leave the control without letting go. The arrow held keeps
+     * a little of an edge, so a thumb resting on a diagonal does not flicker.
+     */
+    private void moveArrow(ControlsLayout.Control c, float x, float y)
+    {
+        float r = width(c) / 2f;
+        float dx = x - cx(c), dy = y - cy(c);
+        Integer held = arrows.get(c);
+        int now = held != null ? held : -1;
+        int dir;
+        if (dx * dx + dy * dy < 0.04f * r * r) dir = -1;
+        else
+        {
+            float ax = Math.abs(dx), ay = Math.abs(dy);
+            if (now == PadState.DPAD_LEFT || now == PadState.DPAD_RIGHT) ax *= 1.2f;
+            else if (now == PadState.DPAD_UP || now == PadState.DPAD_DOWN) ay *= 1.2f;
+            dir = ax > ay ? (dx < 0 ? PadState.DPAD_LEFT : PadState.DPAD_RIGHT)
+                          : (dy < 0 ? PadState.DPAD_UP : PadState.DPAD_DOWN);
+        }
+        setArrow(c, dir);
+    }
+
+    private void setArrow(ControlsLayout.Control c, int dir)
+    {
+        Integer held = arrows.get(c);
+        int now = held != null ? held : -1;
+        if (now == dir) return;
+        if (now >= 0) PadState.button(now, false);
+        if (dir >= 0)
+        {
+            PadState.button(dir, true);
+            arrows.put(c, dir);
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+        }
+        else arrows.remove(c);
+        invalidate();
+    }
+
     private void setDirection(ControlsLayout.Control c, Stick s, int dir, boolean down)
     {
         if (s.held[dir] == down) return;
@@ -571,6 +632,7 @@ final class TouchControlsView extends View
             if (!shown(c)) continue;
             float a = layout.opacity * (c.hidden ? 0.3f : 1f);
             if (c.isJoystick()) drawStick(canvas, c, a);
+            else if (c.isDpad()) drawDpad(canvas, c, a);
             else drawButton(canvas, c, a);
             if (editing && c == selected)
             {
@@ -646,6 +708,54 @@ final class TouchControlsView extends View
         canvas.drawRoundRect(b, h / 2f, h / 2f, fill);
         text.setAlpha(Math.round(240 * alpha));
         canvas.drawText(label, b.centerX(), b.centerY() - (text.descent() + text.ascent()) / 2f, text);
+    }
+
+    private void drawDpad(Canvas canvas, ControlsLayout.Control c, float alpha)
+    {
+        float x = cx(c), y = cy(c), r = width(c) / 2f;
+        Integer held = arrows.get(c);
+        rect.set(x - r, y - r, x + r, y + r);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(c.fill);
+        fill.setAlpha(Math.round((c.fill >>> 24) * alpha));
+        canvas.drawCircle(x, y, r, fill);
+        if (held != null)
+        {
+            // The quarter of the circle that is pressed.
+            float start = held == PadState.DPAD_RIGHT ? -45f : held == PadState.DPAD_DOWN ? 45f
+                : held == PadState.DPAD_LEFT ? 135f : 225f;
+            fill.setColor(0xFFFFFFFF);
+            fill.setAlpha(Math.round(0x60 * alpha));
+            canvas.drawArc(rect, start, 90f, true, fill);
+        }
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeWidth(Math.max(1f, c.strokeWidth) * density);
+        stroke.setColor(c.stroke);
+        stroke.setAlpha(Math.round((c.stroke >>> 24) * alpha));
+        canvas.drawCircle(x, y, r, stroke);
+        // The four arrows, pointing out.
+        float tip = r * 0.86f, base = r * 0.50f, half = r * 0.22f;
+        for (int dir = 0; dir < 4; dir++)
+        {
+            float ux = dir == PadState.DPAD_LEFT ? -1f : dir == PadState.DPAD_RIGHT ? 1f : 0f;
+            float uy = dir == PadState.DPAD_UP ? -1f : dir == PadState.DPAD_DOWN ? 1f : 0f;
+            path.reset();
+            path.moveTo(x + ux * tip, y + uy * tip);
+            path.lineTo(x + ux * base - uy * half, y + uy * base + ux * half);
+            path.lineTo(x + ux * base + uy * half, y + uy * base - ux * half);
+            path.close();
+            boolean down = held != null && held == dir;
+            fill.setColor(0xFFFFFFFF);
+            fill.setAlpha(Math.round((down ? 0xF0 : 0xB0) * alpha));
+            canvas.drawPath(path, fill);
+        }
+        // In the editor, say when it is shown.
+        if (editing)
+        {
+            text.setTextSize(r * 0.24f);
+            text.setAlpha(Math.round(235 * alpha));
+            canvas.drawText("Menu", x, y - (text.descent() + text.ascent()) / 2f, text);
+        }
     }
 
     private void drawStick(Canvas canvas, ControlsLayout.Control c, float alpha)

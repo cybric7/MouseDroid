@@ -247,9 +247,10 @@ final class InGameControlsEditor
     {
         ControlsLayout.Control c = selectedOrToast();
         if (c == null) return;
-        if (c.isJoystick())
+        if (c.isJoystick() || c.isDpad())
         {
-            Toast.makeText(activity, "A stick has no action to choose", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, c.isDpad() ? "The menu arrows are the D-pad; there is no action to choose"
+                : "A stick has no action to choose", Toast.LENGTH_SHORT).show();
             return;
         }
         chooseAction("What should this button do?", code -> {
@@ -312,7 +313,8 @@ final class InGameControlsEditor
         ControlsLayout.Control c = controls.getSelected();
         sizeLabel.setText(c == null ? "size" : Math.round(c.scale * 100) + "%");
         hideButton.setText(c != null && c.added ? "Remove" : (c != null && c.hidden ? "Show" : "Hide"));
-        actionButton.setText(c == null ? "Action" : c.isJoystick() ? "Stick" : ControlsLayout.actionName(c.code));
+        actionButton.setText(c == null ? "Action" : c.isJoystick() ? "Stick"
+            : c.isDpad() ? "Arrows" : ControlsLayout.actionName(c.code));
         ControlsLayout layout = controls.getLayout();
         opacityLabel.setText(layout == null ? "" : Math.round(layout.opacity * 100) + "%");
         lookLabel.setText(layout == null ? ""
