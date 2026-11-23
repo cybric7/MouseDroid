@@ -30,6 +30,29 @@ public final class GameCode
     public static final String[] ENGINE = { "libunity.so", "libmain.so" };
     /** A do-nothing sound engine of our own (tools/stubs/gen_silent_wwise.py), only in the NO_GAME APK. */
     public static final String SILENT_SOUND = "libmousesilent.so";
+    /** The built-in sound engine (tools/sound/engine), in both kinds of APK. */
+    public static final String BUILTIN_SOUND = "libmousesound.so";
+
+    /**
+     * Which sound engine the player chose in the launcher: false (the default) for the built-in
+     * one, true for Audiokinetic's Wwise, used when its libraries are there. Kept in a file,
+     * <files>/sound_engine ("builtin" or "wwise"), which the launcher and the game's process
+     * both read.
+     */
+    public static boolean wantsWwise(Context context)
+    {
+        File f = soundChoiceFile(context);
+        try { return f.isFile() && new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8").trim().equals("wwise"); }
+        catch (java.io.IOException e) { return false; }
+    }
+
+    public static void setWantsWwise(Context context, boolean wwise)
+    {
+        try { java.nio.file.Files.write(soundChoiceFile(context).toPath(), (wwise ? "wwise\n" : "builtin\n").getBytes("UTF-8")); }
+        catch (java.io.IOException e) { android.util.Log.e("MouseDroid", "cannot save the sound engine choice: " + e); }
+    }
+
+    private static File soundChoiceFile(Context context) { return new File(context.getFilesDir(), "sound_engine"); }
 
     /** Whether the APK brought the engine itself. [apkLibDir] is the APK's own library folder. */
     public static boolean engineInApk(File apkLibDir)

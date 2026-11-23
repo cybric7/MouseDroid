@@ -40,7 +40,9 @@ import java.util.Map;
  *     and ...SDK.Android_arm64-v8a.MasteringSuite.*.tar.xz.
  *
  * Every file is recognised by its SHA-256, so a library of another Wwise version (whose
- * interface would not match the game's) is never taken. Without them the game runs silent.
+ * interface would not match the game's) is never taken. They are optional: the built-in sound
+ * engine (tools/sound/engine) plays by default, and Wwise only when the player chooses it on the
+ * Sound card (GameCode.wantsWwise).
  */
 final class WwiseFiles
 {

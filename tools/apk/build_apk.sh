@@ -266,6 +266,17 @@ elif [ -f "$WWISE/${WWISE_CONFIG:-Profile}/libAkUnitySoundEngine.so" ]; then
 else
     echo "NO-WWISE: no Wwise Android library at $WWISE: the game will have no sound" >&2
 fi
+# The built-in sound engine (tools/sound/engine), in both kinds of APK: the game's sound without
+# Audiokinetic's libraries, from the player's own sound banks. The default; the launcher's
+# Sound card can switch to the original Wwise when the player has imported it.
+SOUND_MAP="$OD/patcher/ak_pinvoke_map.txt"
+[ -f "$SOUND_MAP" ] || SOUND_MAP="$ROOT/work/ak_pinvoke_map.txt"
+if [ -f "$SOUND_MAP" ]; then
+    PY="$PYTHON" bash "$ROOT/tools/sound/engine/build_engine.sh" "$W/lib/arm64-v8a" "$SOUND_MAP" | tail -1
+    cp "$ROOT"/.cache/sound-build/licenses/* "$W/assets/licenses/"
+else
+    echo "NO-SOUND-ENGINE: no entry-point map, the built-in sound engine is not built" >&2
+fi
 "$NDK_BIN/clang.exe" --target=aarch64-linux-android29 -shared -fPIC -O2 -fno-omit-frame-pointer     -Wl,-z,max-page-size=16384 -o "$(win "$W/lib/arm64-v8a/libmousediag.so")" "$(win "$HERE/diag/mousediag.c")" -llog
 
 # .NET for the on-phone build: the Mono runtime's libraries, and the JNI library that hosts it

@@ -394,15 +394,24 @@ public class MouseActivity extends PlayerBase
         if (apkNativeDir == null) apkNativeDir = getApplicationContext().getApplicationInfo().nativeLibraryDir;
         File build = phoneBuild();
         File wwise = new File(getFilesDir(), "wwise");
-        boolean ownWwise = new File(wwise, "libAkUnitySoundEngine.so").isFile();
+        // The sound engine. By default the built-in one (tools/sound/engine); Audiokinetic's Wwise
+        // when the player chose it in the launcher and its libraries are there (imported into
+        // <files>/wwise, or in a PC-built APK).
+        boolean haveWwise = new File(wwise, WWISE[0]).isFile() || new File(apkNativeDir, WWISE[0]).isFile();
+        boolean useWwise = haveWwise && GameCode.wantsWwise(this);
+        boolean ownWwise = useWwise && new File(wwise, WWISE[0]).isFile();
         // The APK without an engine (NO_GAME=1): libunity.so and libmain.so from app storage.
         File engine = !GameCode.engineInApk(new File(apkNativeDir)) && GameCode.engineStaged(this)
             ? GameCode.engineDir(this) : null;
-        // No sound engine anywhere (that APK again, before the player has brought Wwise): the
-        // game's code would meet a missing library at every sound call. Our own do-nothing
-        // library answers them instead, so the game starts and stays silent.
-        File silent = new File(apkNativeDir, GameCode.SILENT_SOUND);
-        if (ownWwise || new File(apkNativeDir, WWISE[0]).isFile() || !silent.isFile()) silent = null;
+        // Not Wwise: our own library takes the sound engine's name. The built-in engine, or in an
+        // APK without it the do-nothing one (the game then starts and stays silent); without
+        // either, the game's code would meet a missing library at every sound call.
+        File silent = null;
+        if (!useWwise)
+        {
+            File builtin = new File(apkNativeDir, GameCode.BUILTIN_SOUND), quiet = new File(apkNativeDir, GameCode.SILENT_SOUND);
+            silent = builtin.isFile() ? builtin : quiet.isFile() ? quiet : null;
+        }
         if (build != null || ownWwise || engine != null || silent != null)
         {
             File view = nativeFolder(build, ownWwise ? wwise : null, engine, silent);
@@ -420,8 +429,8 @@ public class MouseActivity extends PlayerBase
             // By path, through the link that carries the sound engine's name, for the same
             // reason as the real one below.
             File so = nativeDir != null ? new File(nativeDir, WWISE[0]) : silent;
-            try { System.load(so.getAbsolutePath()); Log.i(TAG, "sound engine: none on this phone, the game runs silent (" + real(so.getPath()) + ")"); }
-            catch (Throwable t) { Log.e(TAG, "sound engine: could not load the silent stand-in " + so + ": " + t); }
+            try { System.load(so.getAbsolutePath()); Log.i(TAG, "sound engine: our own (" + real(so.getPath()) + ")"); }
+            catch (Throwable t) { Log.e(TAG, "sound engine: could not load our own " + so + ": " + t); }
         }
         if (ownWwise)
         {

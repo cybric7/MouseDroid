@@ -17,7 +17,7 @@ _Last updated: 2026-11-19._
 | Stage 2: silent boot on the Fold | Done: first-run setup, title screen, 3D main menu, New Game starts |
 | Gameplay rendering | **Working** (2026-11-17): post-processing and deferred lighting correct on the Fold |
 | Compute shaders (volumetric lighting, rain, skybox) | Converted and running (35 kernels); visual result not yet compared with the PC version |
-| Audio | **Wwise runs** (2026-11-18): real Android engine, the PC SoundBanks load, output streams open on the Fold; not yet listened through in gameplay |
+| Audio | **Built-in engine, stage 4** (2026-11-23): our own sound engine (no Audiokinetic code) is the default in both APKs: sound effects, dialogue and the interactive music (Opus, playlists, switch transitions) play in gameplay on the Fold. No reverb or effects yet. Wwise stays as an option on the launcher's Sound card |
 | Touch controls | **Working** (2026-11-18): on-screen gamepad with drag-to-look, in-game layout editor, menus tappable |
 | Controllers | Work through the game's own gamepad support (checked with a simulated Xbox pad; no real pad tried yet) |
 | Saves | **Fixed** (2026-11-19): save slots and checkpoints write and load; PC saves load unchanged |
@@ -784,6 +784,485 @@ is the 10 GB adb copy of the game. `tools/deploy.sh` still works and replaces th
 - The 6 unconverted compute shaders and `HDRDebugView` are the PC's open issues, unchanged.
 - Termux's Python is whatever version its repository carries that day (3.14.10 now): a later
   3.15 would still run the tools, but nothing pins it.
+
+## 2026-11-19 (night): built-in sound engine, stage 1 (survey) done
+
+Goal: our own sound library in place of Audiokinetic's three, reading the player's banks at run
+time. Stage 1 is the survey. (The changed order proposed below was taken up: stage 2,
+2026-11-22, is the next section.)
+
+- **Done: bank reader** `tools/sound/bank.py` (bank version 154 only) and the PC dump tool
+  `tools/sound/bnkdump.py <bank> [--type ..] [--id ..] [--summary]`. Own code; the field order
+  comes from reading wwiser's parser (wwiser has no licence file, so none of its code is used;
+  it was only read, in `.cache/src/wwiser`, and could not be run: the safety check blocks it).
+  All 294 banks parse with 0 errors: 132,308 items, every one read exactly to its declared end.
+- **Done: bank survey** `tools/sound/survey.py <Windows bank folder> --events-out x.tsv`
+  (output kept in `work/sound/survey.txt`, per-event table `work/sound/events.tsv`). Figures:
+  - 63,679 distinct objects: 27,162 sounds, 10,529 events, 17,486 actions, 3,583 random/sequence
+    containers, 775 blend containers (730 of them with no layers: "play all children"), 439 switch
+    containers, 655 actor-mixers, 111 buses (15 aux), 74 attenuations, 256 effect objects,
+    357 time modulators + 6 LFOs, music: 1,007 segments, 1,051 tracks, 171 playlists, 14 music
+    switch containers (one of them the game's main tree, 8 arguments deep).
+  - Media: 6,208 loose .wem (982 MB) + 14,193 inside banks (333 MB). Vorbis 21.5 h, Opus 2.7 h
+    (all 693 Opus files are music streams), PTADPCM 1.0 h, PCM a few minutes.
+  - Actions: Play 12,827, PlayEvent 1,385, Stop 2,238, SetSwitch 463, SetState 437, Seek 76,
+    a handful of Pause/Resume/SetPitch/SetGameParameter/SetVolume/Mute. 1,756 stops and 1,576
+    plays carry a fade time, 1,031 plays a delay.
+  - **Share of events by the lowest stage that can play them** (static count, not weighted by how
+    often the game posts them): stage 2 (plain sounds, play/stop) 36% of events but only 10% of
+    the media; stage 3 (containers, states, switches, RTPC) brings it to 98% of events and 98.5%
+    of media; stage 4 (music) the last 2% of events (212) and 294 files.
+  - **97% of the events that play something are 3D-positioned with a distance attenuation.**
+    Without distance attenuation every emitter in a level would play at full volume, so basic
+    attenuation and panning (planned for stage 5) has to come with stage 2/3 for the result to be
+    usable.
+  - RTPC curves in use: Volume, Pitch, LPF/HPF, bus volume (the five volume sliders are
+    `UI_*_bus_volume` game parameters on buses), 2D/3D blend by `Azimuth`, effect bypass.
+    Built-in parameters: Distance (5), Azimuth (1). 35 state groups; states change Volume, LPF,
+    HPF on nodes and buses.
+  - Effects in slots: RoomVerb on 12 aux buses (the `ROOM_*` reverbs, 3D aux buses: Wwise rooms),
+    Compressor (15), Parametric EQ (25, on nodes), Guitar Distortion + Flanger on the music buses
+    (the "degradation" effect), Matrix Reverb, Stereo Delay, Harmonizer, Tremolo, Meter;
+    Mastering Suite on the output device. Diffraction is switched on for ~1,130 positioning
+    settings; obstruction/occlusion/diffraction/transmission curves are all enabled.
+  - Motion: a separate bus tree on the Motion device with 157 Motion Source sounds (rumble).
+- **Done: call tracer** `tools/sound/trace/` (`gen_trace.py` makes
+  `work/sound/trace/libaktrace.so`, 1,324 entry points). It is a pass-through: logs each call
+  with arguments and result to `<ext files>/soundtrace.txt` and hands it to the real library
+  beside it as `libAkReal.so`. Test-phone tool only, never in an APK.
+  `phone.sh on <so> | run | pull <name> | off` installs it, starts the game, fetches the trace and
+  puts the real library back; `play.sh` is a minute of touch input; `analyze.py` summarises.
+  `touch <ext files>/soundtrace.sync` makes it write a line before each call and flush (to find a
+  crash). One bug cost three runs: array parameters were read as vectors, so `SetGeometry` (nine
+  integer arguments, one on the stack) was called through the wrong stub and the game aborted
+  with "stack corruption detected" at the first room.
+- **Done: one reference run on the Fold with the real Wwise behind the tracer** (title, menu,
+  Continue into the Zeppelin level, about a minute of walking, firing, jumping, kicking, pause
+  menu; 241 s). Summary in `work/sound/trace_run4.txt`. The save files were not touched (the
+  game itself rewrites `profile.rsf` at start, as in earlier sessions).
+  - **162 of the 1,324 entry points are called**, 37,371 calls. 121 of them are settings
+    accessors and object helpers; the working set is about 40.
+  - Banks: `Init.bnk`, then **`LOAD_ALL_SOUNDBANKS`** (71 MB, every object of the game) at 1.9 s,
+    then per-level and per-prop banks by name (26 loads, 3 unloads by id).
+  - Events: 1,572 posts in 241 s (the trace keeps 412 of them in full: 49 distinct events).
+    Of those, **92% need stage 3 and are 3D-positioned** (random containers, footsteps through
+    switch containers by `step_material`), 6% are plain stage-2 events, one is the music
+    (`PLAY_GLOBAL_MUSIC`, stage 4). 41 posts ask for the end-of-event callback (flag 0x1);
+    no marker or music-sync callback was asked for in this run. The game polls the callback
+    queue every frame (`AkCallbackSerializer_Lock/Unlock`) and calls `RenderAudio` every frame.
+  - Game objects: 281 registered (by name), positions by `SetObjectPosition` (2,971 calls);
+    listeners are game objects (`AddDefaultListener`, `RegisterSpatialAudioListener`).
+  - **Wwise Spatial Audio is really used**: `InitSpatialAudio`, 35 rooms and 35 portals with
+    geometry (780 triangles), `SetGameObjectInRoom` (199), per-object aux sends (272).
+    No obstruction/occlusion call was made.
+  - States 15 (room inside/outside, level state, music cues), switches 24, game parameters 12
+    (the five `UI_*_bus_volume` sliders, `player_hp`, `player_ammo`, `haptic_strength`, ...).
+  - Not exercised: combat, dialogue, cutscenes, underwater, bosses, volume sliders being moved,
+    pause/resume of sounds, music transitions. One level only.
+
+### Stage 1 conclusions (2026-11-19)
+
+- **Order of work should change**: stage 2 as specified (plain sounds only) would make about 6%
+  of what the game posts audible, and everything at full volume wherever it is. Proposed stage 2:
+  load banks (all objects come with `LOAD_ALL_SOUNDBANKS`), game objects and listener, Play/Stop
+  on sounds **and random/sequence, switch and blend containers**, Vorbis and PTADPCM decoding,
+  **distance attenuation and stereo panning**, bus volumes with the sliders, end-of-event
+  callbacks. That covers about 98% of events. Stage 3 keeps states, RTPC curves, fades, delays,
+  seek, pause/resume, limits; stage 5 keeps rooms, reverb and the other effects.
+- **Reachable with good fidelity**: event/action logic, containers, states, switches, RTPC
+  curves, bus tree and volumes, fades, attenuation curves and cones, panning, Vorbis/Opus/
+  PTADPCM/PCM decoding, streaming, the music structure (segments, playlists, the 8-argument
+  music switch tree, transitions on bar/beat/marker, stingers: 1 container).
+- **Approximated, and it will be audible**: reverbs (12 RoomVerb aux buses and Matrix Reverb:
+  an own reverb tuned by ear, not the same sound); Compressor, Parametric EQ, Flanger, Guitar
+  Distortion, Stereo Delay, Tremolo (own DSP from the stored parameters: close, not identical);
+  Mastering Suite on the output (a limiter at most); LPF/HPF curves (Wwise's filter shape is
+  not published; an own low-pass mapped by ear); voice limits and virtual voices (simplified).
+- **Out of reach as designed**: Wwise Spatial Audio's geometry (diffraction around edges,
+  transmission through walls, portal spread). Planned substitute: room membership -> the room's
+  reverb send and a simple inside/outside filter; portals as openings by distance only.
+  Harmonizer (1 use) and the Meter: dropped. Motion (157 sources, 357 time modulators): rumble
+  through Android's vibrator from the event, not the authored curves, in stage 6.
+- **Not measured yet**: any PCM comparison. No decoder exists yet; vgmstream is not on the PC and
+  cannot be downloaded as a program, so the plan is to build it from source for the phone with
+  the NDK and compare there, or to compare against ffmpeg where it reads the format.
+
+## 2026-11-22: built-in sound engine, stage 2 (playback of sound effects)
+
+The user chose the changed order proposed at the end of stage 1: stage 2 now includes the
+containers, distance attenuation, panning, buses and callbacks.
+
+**What exists** (all in `tools/sound/engine/`, built by `build_engine.sh`):
+- `libmousesound.so`, which presents itself to the game as `libAkUnitySoundEngine.so` (877 KB).
+  It contains no Audiokinetic code and is not linked against any Audiokinetic library.
+  - About 150 of the 1,345 entry points are implemented (`api.cpp`). The rest are generated weak
+    stubs (`gen_stubs.py`) that answer from `stub_kinds.txt`, a committed table of names only:
+    zero, success, a zeroed settings block, or the block's own pointer for sub-structure getters.
+  - Bank reader `bank.cpp` follows `bank.py`. All banks the game loaded read with 0 errors;
+    `LOAD_ALL_SOUNDBANKS` parses in 3–5 ms.
+  - Playback (`engine.cpp`):
+    - actions: Play, Stop (target / all / all-except, with fades), Pause/Resume, SetState,
+      SetSwitch, Set/ResetGameParameter, PlayEvent; action delays with random ranges;
+    - random/sequence containers in step mode (random with weights, avoid-repeat and shuffle;
+      sequence) and continuous mode (immediate, delay, trigger-rate transitions);
+    - switch containers (switch or state groups), blend containers (all children);
+    - sound loop counts, `smpl` loop points, initial delay, fade-in from the Play action;
+    - end-of-event and bank callbacks through the game's `AkCallbackSerializer` polling;
+    - `GetPlayingIDsFromGameObject`, `StopPlayingID`, `ExecuteActionOnEvent`, `StopAll`,
+      `GetSourcePlayPosition`.
+  - Mixing (`mixer.cpp`), recomputed every 512-frame block:
+    - volume: the object chain's Volume, Make-Up Gain and Output Bus Volume, random ranges,
+      state values, RTPC curves on Volume, Pitch and LPF (game parameters plus built-in Distance
+      and Azimuth), then the output bus chain's Volume, Bus Volume, states and RTPCs (so the
+      five `UI_*_bus_volume` sliders act);
+    - attenuation: the dry-volume, LPF and spread curves by distance (with `SetScalingFactor`);
+    - panning: equal-power stereo pan from the listener's position and orientation, narrowed by
+      spread;
+    - pitch through linear-interpolation resampling to the output rate;
+    - output: an AAudio stream (48 kHz float stereo) fed by a mixer thread through a 4-block
+      ring, and a peak limiter.
+    - Inaudible looping voices are frozen (not decoded); inaudible one-shots are timed out.
+  - Decoders (`decoder.cpp`, `vorbis_ww.cpp`): PCM; PTADPCM (step table from vgmstream, ISC);
+    Wwise Vorbis (the setup rebuild ported from vgmstream's `vorbis_custom_utils_wwise.c`, which
+    comes from ww2ogg; aoTuV 6.03 codebook table from vgmstream; decoding by libvorbis/libogg
+    built from source). Pinned commits are in `build_engine.sh`. The licence texts (vgmstream,
+    ww2ogg, libvorbis, libogg) go into the APK's licences folder.
+- `msetool` (same sources, phone command line): `decode`, `decodeall`, `render` (posts events
+  offline and writes a WAV). `phone.sh` installs the engine in `<files>/wwise` for a test without
+  a new APK, pulls the engine's log (`<ext files>/mousesound_log.txt`) and runs `msetool`.
+  `compare_runs.py` compares a run's posted events with a reference trace on the real Wwise.
+- **APK and launcher**:
+  - `build_apk.sh` builds the engine into both kinds of APK.
+  - `MouseActivity.stageCode` uses it unless the player chose Wwise and Wwise's libraries are
+    there; the choice is the file `<files>/sound_engine` (`builtin`, the default, or `wwise`).
+  - The launcher's Sound card has a "Built-in engine / Original Wwise" choice and new text.
+  - `tools/sound/trace/phone.sh` (the tracer) now needs the `wwise` choice to be set.
+
+**Measured on the Fold**:
+- **Decoding** (`msetool decodeall` over the player's files):
+  - in-bank media: 56,385 of 56,431 decode; all 46 failures are prefetch copies, cut short by
+    design (the engine reads the loose file for those);
+  - loose files: 2,192 of 2,885 decode; all 693 failures are Opus (music, not done yet);
+  - every decoded file gives exactly the frame count its header declares, with finite samples.
+  - Vorbis decodes at about 350–600× real time on one core.
+  - **Not compared with vgmstream output.** vgmstream cannot be run on the PC and was not
+    built for the phone.
+- **Offline render**: events through random, switch and layer containers reach voices. An impact
+  placed to the right comes out 6 dB louder on the right.
+- **In the game** (new NO_GAME APK installed over the old one; saves untouched): title, main
+  menu, Continue into the Zeppelin level, about 2.5 minutes of the scripted input
+  (`tools/sound/trace/play.sh`).
+  - 683 posts with no crash, no missing media, no undecodable sound, and no callback errors in
+    the game's log.
+  - Android lists the AAudio track as *started* (`dumpsys audio`). The phone's media volume was
+    at zero during the runs (`mutedState:streamVolume`).
+  - The mixer thread uses about 10% of one core.
+  - Compared with the stage-1 reference run on the real Wwise (`compare_runs.py`): the same 49
+    events, with nearly the same counts. `PLAY_GLOBAL_MUSIC` is posted 5 times instead of once,
+    probably because the game finds no music playing. Every Play event started voices except
+    the music; the one that started none at post time (`Play_Typewriter_Loop_World`) plays
+    after its action delay.
+  - Both launcher choices start the right library: built-in from the APK, Wwise from
+    `<files>/wwise`.
+- **Nobody has listened yet.** Loudness, balance, pitch and attenuation have not been compared
+  with the original by ear.
+
+**Not done, approximated, missing**:
+- Missing:
+  - music (Opus decoding and the interactive music objects: stage 4);
+  - dialogue (`VO/`, played as Wwise *external sources*);
+  - Seek actions (76 in the banks; used by some loops to start at a random point);
+  - Mute/SetVolume/SetPitch/SetBusVolume actions;
+  - voice limits (MaxNumInstances) and priority;
+  - aux sends, reverb and all effects, rooms and portals;
+  - cone attenuation, HPF;
+  - MotionSource, Silence and Tone sources;
+  - switch changes while a sound plays;
+  - crossfade transitions (played as immediate);
+  - marker and duration callbacks.
+- Approximated:
+  - the low-pass curve: a one-pole filter with an invented mapping from Wwise's 0–100 to a
+    cutoff;
+  - 3D panning of stereo and multichannel sources;
+  - the master limiter in place of the Mastering Suite;
+  - `SetRTPCValueByPlayingID` (applied to the event's game object).
+- `msetool render` works offline; `msetool decode` writes WAVs that can be listened to on a PC.
+
+**Listened to** (2026-11-23, the user, on the Fold): "shoot, jump, kick, and other" work.
+
+## 2026-11-23: built-in sound engine, stage 3 (seek, limits, property actions, dialogue)
+
+**What was added** (`tools/sound/engine/`):
+- **Seek**: the Seek action (relative to the duration, or in ms, with its random range) and
+  `SeekOnEvent` (all 12 overloads; the cutscene controller uses it to keep cutscene audio in
+  step). Many of the game's events list the Seek *before* the Play it is meant for, so seeks
+  without a delay run after the event's other actions. A seek point on a looping sound wraps (the
+  rotor loop seeks to "100%", i.e. its start). The mixer reaches a seek point by decoding and
+  dropping, at most 48,000 frames per block over all voices, silent until it gets there.
+- **Playback limits** ("limit sound instances", per game object or global). An instance is one
+  posted event's playing of the limited object. Where the losers are killed: at the start either
+  the new one is not started or the oldest ones stop. Where they go virtual: every block the
+  instances with the highest priority play and the rest are silent (loops frozen where they are,
+  fading back in). Priority comes from the `Priority` property and is lowered with distance by
+  `PriorityDistanceOffset` where the sound says so (the TV static loop: priority 40, 3 at once).
+  Which bit of the advanced settings means "global" is inferred (bit 2, by the order of the older
+  layout and its use), not documented.
+- **Property actions**: Set/Reset Volume, Pitch, LPF, HPF and Bus Volume (default, absolute or
+  offset, with random ranges and transition curves), Mute/Unmute, per game object or for all.
+- **HPF**: node values, states, RTPC curves and the attenuation's HPF curve, as a one-pole
+  high-pass with an invented 0–100 to cutoff mapping (10 Hz to 5 kHz), like the LPF.
+- **Dialogue** (external sources): the game's cue library (`PlaySide.CueLibrary.dll`, decompiled
+  to `.cache/decomp/CueLibrary`) posts `Play_VO_<character>` with one external source, cookie
+  `External_Source`, file `VO/<cue id>.wem` (or `TTSVO/..._TTS.wem`, `VO/FallbackVoBeep.wem`) and
+  asks for the end-of-event and **duration** callbacks (the duration paces the subtitles). The
+  `AkExternalSourceInfo` accessors and the array the game builds are implemented; the file is
+  looked up under the base paths.
+- **Duration callback** (`AK_Duration`) for every sound started by an event that asks for it.
+- **SetMultiplePositions** (fire zones, talking NPCs): the nearest position to the listener is
+  used. Wwise mixes every position as its own source; nearest-only is quieter where several are
+  about as near.
+- `msetool render` takes `event=file` for an external source and prints the callbacks.
+  `phone.sh on` now also sets `<files>/sound_engine` to `wwise` (so the game loads the test
+  copy from `<files>/wwise`); `off` sets `builtin` again.
+
+**Measured on the Fold**:
+- Offline (`msetool render`): `Play_VO_NPC=VO/_0aQC5EgSb-kUoIzaOjn6Q.wem` plays the line, the
+  duration callback says 808 ms and the end-of-event callback comes at 0.81 s. TV static loops
+  start at random points; 5 of them on one object: 3 audible.
+- In the game (Zeppelin level, the same scripted input as stage 2; a test copy of the engine in
+  `<files>/wwise`, then the new NO_GAME APK installed over the old one, saves untouched):
+  734 posts, no undecodable or missing sound, no error from the game. 28 seeks
+  (TV static, rotor, fan, wind loops), the 11 TV loops limited to 3 audible. Compared with the
+  stage-1 reference run on Wwise: 47 of its 49 events, with nearly the same counts; the two
+  missing ones are hits that the scripted shots did not land this time (a glass impact and a
+  body-shot hit marker).
+  Mixer thread about 11% of one core (stage 2: 10%).
+- After the run: the real Wwise is back in `<files>/wwise`, the choice is `builtin`, and the game
+  starts on the APK's new `libmousesound.so`.
+- **Dialogue was not reached in the game**: the scripted stretch has none. The game-side part
+  (the cue player filling the external-source structures) is untested on the phone; the engine
+  side is tested offline.
+
+**Still missing / approximated** (changes to the stage-2 list):
+- Missing: music (stage 4); aux sends, reverb and effects, rooms and portals; cone attenuation;
+  switch changes while a sound plays; crossfade transitions; marker callbacks; priority when
+  losers are killed (only the oldest/newest rule); the "virtual voice" queue behaviours (a voice
+  comes back where it froze); Silence, Tone and Motion sources; Set/Reset actions on "all
+  objects"; in-memory external sources (unused by the game).
+- Approximated: HPF and LPF curves; several positions as the nearest one; the "global limit" bit.
+
+**Listened to** (2026-11-23, the user): "Sounds fine".
+
+## 2026-11-23: built-in sound engine, stage 4 (music)
+
+**What was added** (`tools/sound/engine/`):
+- **Opus decoding** (`opus_ww.cpp`): Wwise's Opus `.wem` (format 0x3041, all 693 music streams).
+  The layout comes from vgmstream (`src/meta/wwise.c`, ISC): 48 kHz, a `seek` chunk of 16-bit
+  packet sizes, raw Opus packets in `data`, pre-skip and sample count in the `fmt` extra data.
+  Decoding is libopus 1.5.2 (BSD), built from source by `build_engine.sh` (float, plain C, decoder
+  kept by `--gc-sections`); its licence goes into the APK. The library grew from 0.9 to 1.4 MB.
+- **Music objects read from the banks** (`bank.cpp`): segments (duration, entry and exit cues by
+  their fixed ids, other cues), tracks (sources, clips, sub-tracks, clip automation, random /
+  sequence / switch track types), playlist containers (the playlist tree), switch containers
+  (arguments and decision tree), transition rules (sync, fades, entry type, transition segment).
+  All of the game's banks still read with 0 errors.
+- **Music playback** (`music.cpp`):
+  - a played music object walks its playlists (sequence, random with weights and avoid-repeat,
+    step and continuous groups, loop counts) and its switch tree (best match with fallback to
+    the default path), and plays segment after segment with each entry cue on the previous exit
+    cue. Tails after the exit cue play on under the next segment;
+  - every clip is a voice scheduled at its exact start, with its trims, repeats and automation
+    (fade-in, fade-out, volume, LPF, HPF), so tracks and segments join without a gap. Music
+    voices are never made virtual, so silent layers stay in step;
+  - a state or switch change that changes a switch container's choice makes a transition by its
+    rule: sync now, at the next beat, bar, grid line, user cue or the exit cue; fade-out of the
+    current segment (or its tail plays on at an exit-cue transition); the destination from its
+    entry cue (with pre-entry) or from the same position, with its fade-in; transition segments;
+  - a switch container that matches nothing yet waits, silent, as the game's main music switch
+    (8 arguments) does until the game sets its states.
+- `SetState` / `SetSwitch` (API and actions) trigger the transitions.
+
+**Measured on the Fold**:
+- `msetool decodeall` over the loose files: **2,885 of 2,885 decode** (stage 3: 2,192; the 693
+  Opus files now decode), about 490x real time.
+- Offline render (`PLAY_GLOBAL_MUSIC`, `mu_Play_Menu`, then the Zeppelin cue at 20 s): the menu
+  theme plays, then switches with the rule's 2 s fade-out to the level's music, whose playlist
+  moves to its next segment exactly on the exit cue (13.24 s later). The loudness per second shows
+  the fade.
+- In the game (test copy in `<files>/wwise`, then the new NO_GAME APK installed; saves untouched):
+  the title waits on the music switch, the menu theme starts when the game sets `mu_mode`, and
+  the level's music takes over on `Continue`, then 5 segments in a row during the scripted
+  play. 778 posts, no errors. **`PLAY_GLOBAL_MUSIC` is now posted once, as on Wwise** (stage 2/3:
+  5 times; the game re-posted it because no music played). Mixer thread about 15% of one core
+  (one sample of `top`).
+- After the run: the real Wwise is back in `<files>/wwise`, the choice is `builtin`, the game was
+  started on the APK's new engine for the user to listen.
+
+**Not done / approximated in music**:
+- stingers (19 in the game), music callbacks (beat, bar, cue, playlist), switch tracks changing
+  while they play, "last exit position" entry (played from the entry cue), playlist jumps;
+- pausing: paused music voices pause, but the music's timeline does not (the next segment would
+  start on time);
+- the effects on the music buses (the "degradation" flanger and distortion, reverb) as for all
+  sound;
+- clip automation time is taken from the clip's start (after its begin trim); not verified.
+
+## 2026-11-23 (later): fixes after listening (wheezing, heartbeat/breathing, roar)
+
+The user listened: music works but "she's wheezing"; then, with music off in the game's
+settings, "strange noise as heart beating and another like breathing" in the sound effects, and
+a "roar" from the ambient sounds. Music, dialogue and voices otherwise sound right.
+
+- **Wheezing: the output ran dry.** The Fold's AAudio takes 1,920 frames per callback; the
+  ring of 4 blocks of 512 (2,048 frames) could hold at most 1,664 ready frames at the next
+  callback, so every callback was short. Measured with a new counter in the log: 13 short
+  callbacks a second, 3,200 frames of silence a second (about 7%). Now 8 blocks (85 ms) and the
+  mixer thread at audio priority (nice -16): 3 short callbacks while the game loads, then none.
+  The log reports short callbacks every 10 s when there are any.
+- **Heartbeat and breathing: `Play_HP`**, the low-health sounds. It is a blend container whose
+  five layers (heartbeat, breathing) carry their volume and pitch curves on `player_hp` and a
+  crossfade by `player_hp`, all silent above 20 HP. The bank reader skipped blend tracks, so all
+  five played at full volume all the time (found with the new debug log: -2.9 dB, the loudest
+  voices in the level). Blend tracks are now read (RTPCs per track, crossfade curve per child)
+  and applied; layer containers are now checked to their exact end (0 errors in all banks).
+- **Roar: no walls.** The game's Spatial Audio rooms (35) almost all have transmission loss 1,
+  and its project curves (Init.bnk `ENVS`) turn that into -6 dB and LPF 65 through a wall;
+  around a doorway, diffraction gives up to -6 dB and LPF 100. The engine ignored rooms, so
+  the TV static, the zeppelin's engine and rotors in other rooms played bright. Now (simplified,
+  `room_path` in `mixer.cpp`): rooms, portals (position, size, open/closed) and objects' rooms
+  are kept; for a sound with diffraction enabled whose object is in another room than the
+  listener, the louder of two ways is taken: through the wall (transmission curves) or through
+  one or two open portals (path length on the distance curves, the bend on the diffraction
+  curves, panned from the portal). Measured in the typewriter room: TV static -11.5 -> -17.5 dB
+  and muffled, onboard engine -17.5 -> -35 dB, rotor -17.5 -> -23.6 dB.
+- Tools: `<ext files>/sounddebug.txt` makes the engine log the 12 loudest voices every 5 s
+  (`tools/sound/engine/loudest.py <log> <SoundbanksInfo.json>` names and sums them);
+  `<ext files>/soundcapture.txt` (a number of seconds) records the engine's output to
+  `capture_builtin.wav`. Both files must be created as the app (`run-as`), not by the shell.
+- **Recording Wwise for comparison did not work**: Wwise's own `StartOutputCapture`, called from
+  the tracer after `Init`, answers success but writes no file on Android (full path and bare name
+  tried). Its output goes through OpenSL ES; catching it there would need hooking the library's
+  OpenSL buffer queue (not done).
+- New NO_GAME APK installed; the game runs on it. Not yet listened to after these fixes.
+
+**Listened to** (the user): "Yes good, proceed with next".
+
+## 2026-11-23 (evening): built-in sound engine, stage 5 (reverb)
+
+**What was added** (`tools/sound/engine/`):
+- **Aux sends.** Each voice is rendered once (its own volume and pan), then goes to the dry
+  output (through its output bus chain and the attenuation's dry curve) and to up to six aux
+  buses:
+  - game-defined sends, which is how the game uses Spatial Audio rooms: a sound whose
+    "use game-defined sends" bit is set (bit 1 of the aux byte, inferred like the limit bit;
+    7,448 objects) sends to its room's reverb bus at the room's reverb level, the chain's
+    `GameAuxSendVolume` and the attenuation's game-wet curve. The game's own
+    `SetGameObjectAuxSendValues` calls are all empty (272 in the reference run);
+  - user-defined sends stored on objects (up to 4 buses, `UserAuxSendVolume0..3`, the user-wet
+    curve).
+  Rooms now keep their reverb bus and level (`AkRoomParams_ReverbAuxBus/ReverbLevel`). Objects
+  the game never placed in a room count as outdoors (room id all ones, which is what the game
+  passes for outdoors).
+- **Aux bus effects** (`fx.cpp`, own code), run while fed and for their tail, then through the aux
+  bus's own volume chain into the output:
+  - RoomVerb (11 `ROOM_*` buses and three FX buses): an 8-line feedback delay network with
+    pre-delay, input diffusion, early reflections, HF damping, stereo width and RoomVerb's three
+    tone filters, from the stored settings (decay, damping, diffusion, width, levels, pre-delay,
+    room size, density; field order from reading wwiser, its code not used). It is not Wwise's
+    algorithm: the same settings, a different sound.
+  - Matrix Reverb (`ROOM_VentRev`): the same network from its reverb time, HF ratio and levels.
+  - Stereo Delay (`FX_SlapBack`): two delay lines with feedback and cross-feed.
+  Buses with another effect, or none (`MotionAux`, the rumble), get no sends.
+- Effect objects (FxShareSet/FxCustom) and the effect slots of buses and nodes are read.
+- `msetool render` takes `MSE_ROOM_BUS=<aux bus id>` to put listener and emitter in a room with
+  that reverb.
+
+**Measured on the Fold**:
+- Offline: a bullet impact in `ROOM_LargeHall` (decay 2.8 s) leaves a tail of -21 dB half a
+  second later, gone a second after; without the room, silence after the hit.
+- In the game (Zeppelin level, scripted play, a test copy, then the new APK): the safe room's
+  reverb (`ROOM_SmallRoom`, RoomVerb 0.7 s) starts with the player's steps and jumps; the
+  ambient loops (TV static, typewriter, rotor, steam) have the game-defined sends switched off
+  in the banks and stay dry. Mixer thread about 15% of one core; no output underruns after
+  loading.
+- Not compared with Wwise by ear or by recording (Wwise's capture does not work on Android).
+
+**Not done**: effects on non-aux buses and on objects (the music's "degradation" flanger and
+distortion, compressors, parametric EQ, tremolo, the Mastering Suite: next), reverb heard through
+portals from other rooms (an emitter's room reverb is heard as if the listener were there,
+scaled by the same wall/portal factor), early reflection patterns (RoomVerb's ER pattern number
+is not used), RTPCs on effect parameters, the reflections aux bus.
+
+**Listened to** (the user): "Good, proceed with next last step, cover everything that still missing".
+
+## 2026-11-23 (night): built-in sound engine, stage 6 (the rest)
+
+A survey of what the game actually uses among the remaining features decided the order
+(`work/sound` scratch scripts; figures are distinct objects over all banks).
+
+**What was added** (`tools/sound/engine/`):
+- **Effects on buses** (effect buses): a bus with effects the engine runs gets a submix; voices
+  below it mix into it, its effects run (deepest bus first), and it goes on to the next effect bus
+  up or to the output with its chain's volume. Slot bypass flags and the bus RTPCs on
+  `BypassFX` (per slot: param `48 | slot << 8`) and `BypassAllFX` are applied every block. In the
+  game: compressors on the dialogue buses and the combat music; flanger + guitar distortion on
+  the music buses (the "degradation" option in the game's audio settings, bypassed unless the
+  player picks a vintage style; `M_Music` bypasses them at both ends of the parameter, as its
+  curves say); a band-limited distortion on `M_Music_InGame` (music playing in the world), on by
+  default.
+- **Effects on objects** (25 Parametric EQ, 5 Compressor, 2 Guitar Distortion, 2 Matrix Reverb on
+  objects): run per voice, before its dry path and sends.
+- **Effect DSP** (`fx.cpp`, own code from the stored settings): Parametric EQ (3- and 8-band
+  layouts, RBJ biquads), Compressor (threshold, ratio, attack, release, make-up; field order
+  inferred from the game's values, wwiser does not list it), Guitar Distortion (pre/post EQ,
+  overdrive/heavy/fuzz/clip shapers, tone, rectification, wet/dry), Flanger, Gain.
+- **Bus ducking** (9 buses): while a bus plays, its targets go down by the stored amount with the
+  stored fade-out/fade-in and recovery time, limited by each target's maximum duck. Dialogue
+  ducks the music (-6/-8 dB) and ambiences, stingers and the overlay duck the music, the death
+  screen silences the combat music.
+- **Generated sources**: Silence (34; it times sequences and events), Sine (1), Tone Generator (5:
+  waveforms, sweeps, envelope).
+- **Modulators** (35 curves, pitch and volume): time modulators (curve read in seconds since the
+  sound started, looped or held), LFOs (0..1 along the wave), envelopes (attack ramp).
+- **Cone attenuation** (5 attenuations): volume and LPF outside the inner angle.
+- **Crossfade transitions** in continuous random/sequence containers (36): the next item starts the
+  transition time before a plain sound's end, fading in while it fades out (equal power for
+  "crossfade power"). Items whose length is unknown (containers) still change at their end.
+- **Continuous switch containers** (3): a switch or state change stops the children no longer
+  selected (their fade-out) and starts the new ones (their fade-in).
+- `msetool render` takes `MSE_RTPC=<name>:<value>`; an event's `@time` goes before `=file`.
+  `tools/sound/engine/wavstats.py` prints a WAV's loudness in time windows.
+
+**Measured on the Fold**:
+- Offline: three dialogue lines over the menu music duck it by 6-7 dB (total, with the dialogue
+  included) and it comes back to its level after the 1 s release.
+- In the game (Zeppelin level, scripted play, test copy, then the new APK): the effect buses with
+  compressors and the music's effects come up, no error in 833 posts, mixer thread about 15% of
+  one core, no output underruns after loading. The only source not played is MotionSource.
+- The game took 2.5 minutes from loading its code to Unity's start once in this session (black
+  screen): before any sound call, also seen once on Wwise; not caused by the engine.
+
+**What is still missing or approximate (the whole engine, after stage 6)**:
+- **Rumble**: MotionSource (157 sounds). The game adds the haptic output only with a gamepad
+  connected (`InputManager`), so on a phone alone Wwise gives no rumble either; with a gamepad it
+  would need Android's controller vibrator through Java. Not done.
+- **Effects not run**: Tremolo (1), Harmonizer (1), Meter (on the master bus, bypassed), the
+  Mastering Suite (a peak limiter stands in). RTPCs on effect parameters and the effect objects'
+  stored parameter overrides are not applied (only bypass RTPCs).
+- **Music**: stingers (none is ever triggered: no Trigger action in any bank and the game never
+  calls `PostTrigger`), music callbacks (the game asks for none), switch tracks changing while they
+  play, "last exit position" entry, playlist jumps, pausing the music's timeline.
+- **Spatial**: reverb heard through portals from other rooms (an emitter's room reverb is scaled by
+  the wall/portal factor instead), the early-reflection pattern, Wwise's geometric diffraction.
+- **Voices**: priority when losers are killed (only oldest/newest), virtual-voice queue behaviours,
+  multichannel 3D panning; Set/Reset actions on "all objects".
+- **Approximations by design**: every filter curve (LPF/HPF 0..100), the reverb, the effects and the
+  limiter are own algorithms from Wwise's settings, not Wwise's DSP; several positions as the
+  nearest; inferred bank bits (global limit, game-defined sends, compressor field order).
+- **Not verified in the game**: dialogue (external sources; tested offline only), crossfades and
+  continuous switches (no such object in the tested stretch), the in-world music distortion.
+- Nobody has compared it with Wwise by recording: Wwise's own output capture writes nothing on
+  Android.
 
 ## Known open issues
 

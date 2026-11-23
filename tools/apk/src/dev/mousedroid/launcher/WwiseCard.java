@@ -23,6 +23,7 @@ final class WwiseCard
     private final Handler main = new Handler(Looper.getMainLooper());
     private TextView state, detail;
     private Button choose, remove;
+    private android.widget.RadioButton builtin, original;
     private volatile boolean busy;
 
     /** The request codes are the activity's, for the folder picker and the storage permission. */
@@ -37,12 +38,31 @@ final class WwiseCard
     {
         LinearLayout card = Ui.card(activity);
         card.addView(Ui.text(activity, "Sound", 18, Ui.TEXT, true));
-        card.addView(Ui.text(activity, "The game's sound runs on Audiokinetic's Wwise " + WwiseFiles.VERSION + ". Its Android"
-            + " libraries are Audiokinetic's and cannot come with this app or be downloaded by it. To have sound: on a PC,"
-            + " with a free Audiokinetic account, use the Audiokinetic Launcher to get Wwise " + WwiseFiles.VERSION
-            + " with the Android platform, the Mastering Suite plug-in and the Unity integration. Copy that folder (or"
-            + " the Launcher's Unity.Android.tar.xz and MasteringSuite archives) onto this phone and choose the folder"
-            + " here. Without them the game plays silent.", 14, Ui.DIM, false), Ui.matchWrap(activity, 4));
+        card.addView(Ui.text(activity, "The built-in sound engine plays the game's own sound files with this app's code."
+            + " It is new: some sounds are still missing (music among them) and effects such as reverb are simpler than"
+            + " in the original. The original engine is Audiokinetic's Wwise " + WwiseFiles.VERSION + ", which only you"
+            + " can bring: on a PC, with a free Audiokinetic account, use the Audiokinetic Launcher to get Wwise "
+            + WwiseFiles.VERSION + " with the Android platform, the Mastering Suite plug-in and the Unity integration,"
+            + " copy that folder (or the Launcher's Unity.Android.tar.xz and MasteringSuite archives) onto this phone"
+            + " and choose the folder here.", 14, Ui.DIM, false), Ui.matchWrap(activity, 4));
+        android.widget.RadioGroup choice = new android.widget.RadioGroup(activity);
+        builtin = new android.widget.RadioButton(activity);
+        builtin.setText("Built-in engine");
+        builtin.setTextColor(Ui.TEXT);
+        original = new android.widget.RadioButton(activity);
+        original.setText("Original Wwise (when imported below)");
+        original.setTextColor(Ui.TEXT);
+        choice.addView(builtin);
+        choice.addView(original);
+        (dev.mousedroid.shell.GameCode.wantsWwise(activity) ? original : builtin).setChecked(true);
+        choice.setOnCheckedChangeListener((g, id) ->
+        {
+            boolean wwise = original.isChecked();
+            dev.mousedroid.shell.GameCode.setWantsWwise(activity, wwise);
+            LauncherLog.log("Sound engine: " + (wwise ? "original Wwise" : "built-in"));
+            refresh();
+        });
+        card.addView(choice, Ui.matchWrap(activity, 8));
         state = Ui.text(activity, "", 14, Ui.TEXT, false);
         card.addView(state, Ui.matchWrap(activity, 10));
         detail = Ui.text(activity, "", 13, Ui.DIM, false);
@@ -64,19 +84,25 @@ final class WwiseCard
         if (state == null || busy) return;
         List<String> missing = WwiseFiles.missing(activity);
         boolean any = missing.size() < WwiseFiles.NAMES.length;
-        if (missing.isEmpty())
+        boolean wantWwise = dev.mousedroid.shell.GameCode.wantsWwise(activity);
+        if (!wantWwise)
         {
-            state.setText("Sound: ready (Wwise " + WwiseFiles.VERSION + ")");
+            state.setText("Sound: built-in engine");
+            detail.setText(missing.isEmpty() ? "Wwise " + WwiseFiles.VERSION + " is imported too; choose it above to use it." : "");
+        }
+        else if (missing.isEmpty())
+        {
+            state.setText("Sound: original Wwise " + WwiseFiles.VERSION);
             detail.setText("");
         }
         else if (any)
         {
-            state.setText("Sound: not complete yet");
+            state.setText("Sound: Wwise is not complete yet; the built-in engine plays instead");
             detail.setText("Still missing: " + String.join(", ", missing));
         }
         else
         {
-            state.setText("Sound: off (the Wwise libraries are not here)");
+            state.setText("Sound: the Wwise libraries are not here; the built-in engine plays instead");
             detail.setText("");
         }
         detail.setVisibility(detail.getText().length() == 0 ? TextView.GONE : TextView.VISIBLE);
@@ -155,7 +181,7 @@ final class WwiseCard
     private void onRemove()
     {
         new AlertDialog.Builder(activity).setTitle("Remove the Wwise libraries?")
-            .setMessage("The copies in this app are deleted and the game plays silent. Your own files are not touched.")
+            .setMessage("The copies in this app are deleted and the built-in sound engine plays instead. Your own files are not touched.")
             .setPositiveButton("Remove", (d, w) -> { WwiseFiles.remove(activity); LauncherLog.log("Wwise libraries removed"); refresh(); })
             .setNegativeButton("Cancel", null).show();
     }
