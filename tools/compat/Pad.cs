@@ -88,6 +88,8 @@ namespace MouseDroid
         {
             TouchUi.Tick();
             _buf[8] = _locked && !_menu ? 1 : 0;
+            // The shell redraws the controls at most once per game frame (TouchControlsView).
+            _buf[12] = Time.frameCount;
 
             int lx = _buf[5], ly = _buf[6];
             if (lx != _lookX || ly != _lookY)

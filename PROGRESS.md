@@ -1316,6 +1316,20 @@ Testing trick used: build on the PC and copy `work/native/libil2cpp.so` + `work/
 global-metadata.dat` into `<files>/pkg` via `run-as`, changing `<files>/pkg/.built` so the shell
 re-stages the metadata (MouseActivity.stageIl2cppData).
 
+Follow-up the same day: with vSync Off at 40, Samsung's FPS overlay showed ~76 while walking.
+The game was at 40 (SurfaceFlinger: game layer 252 frames vs. 672 for the controls window
+over the same seconds): TouchControlsView invalidated on every touch-move event, so the controls
+window redrew at the panel's 120 Hz, and the overlay counts every frame of the app. Now:
+- `Pad.cs` writes `Time.frameCount` to the shared PadState buffer (offset 48).
+- `TouchControlsView` play-mode redraws go through `requestRedraw()`: a Choreographer callback
+  that draws on the first vsync after the game's frame number has changed (or after 100 ms if the
+  game shows nothing new, or at once if the number is 0 = old game build). A move event only asks
+  for a redraw when a stick moved; a look-drag no longer redraws at all. The editor is unchanged.
+- Measured holding the stick: controls 262 frames vs. game 283; overlay reads 40. Look-drag: no
+  controls frames.
+- Not fixed, noticed: the game's own frames at a 40 limit are not evenly spaced (mostly 20-25 ms,
+  some 42-50 ms).
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.

@@ -106,6 +106,52 @@ final class TouchControlsView extends View
         }
     };
 
+    // Redraws while playing go no faster than the game's own frames. The controls are
+    // a window of their own over the game's surface; redrawn on every touch event they
+    // ran at the screen's 120 Hz while a thumb was on the stick, over a game limited to,
+    // say, 40 (and the phone's FPS overlay, which counts every frame, showed the mix).
+    // So a change only marks the view, and it is drawn on the first screen refresh
+    // after the game has finished a new frame (PadState.gameFrame) -- or after
+    // MAX_WAIT_NS when the game shows nothing new (loading), so feedback never stalls.
+    private static final long MAX_WAIT_NS = 100_000_000L;
+    private boolean redrawWanted, redrawPosted;
+    private int drawnFrame;
+    private long wantedSince;
+    private final android.view.Choreographer.FrameCallback redraw = new android.view.Choreographer.FrameCallback()
+    {
+        @Override public void doFrame(long now)
+        {
+            redrawPosted = false;
+            if (!redrawWanted) return;
+            int frame = PadState.gameFrame();
+            if (frame == 0 || frame != drawnFrame || now - wantedSince > MAX_WAIT_NS)
+            {
+                drawnFrame = frame;
+                redrawWanted = false;
+                invalidate();
+                return;
+            }
+            redrawPosted = true;
+            android.view.Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
+
+    /** Asks for a redraw, paced to the game's frames (see above). */
+    private void requestRedraw()
+    {
+        if (editing) { invalidate(); return; }
+        if (!redrawWanted)
+        {
+            redrawWanted = true;
+            wantedSince = System.nanoTime();
+        }
+        if (!redrawPosted)
+        {
+            redrawPosted = true;
+            android.view.Choreographer.getInstance().postFrameCallback(redraw);
+        }
+    }
+
     // -- edit state ----------------------------------------------------------
 
     private ControlsLayout.Control selected;
@@ -198,6 +244,8 @@ final class TouchControlsView extends View
     @Override protected void onDetachedFromWindow()
     {
         removeCallbacks(modePoll);
+        android.view.Choreographer.getInstance().removeFrameCallback(redraw);
+        redrawPosted = redrawWanted = false;
         releaseAll();
         super.onDetachedFromWindow();
     }
@@ -337,21 +385,26 @@ final class TouchControlsView extends View
                     if (gameplay) startLook(id, x, y, false);
                 }
                 owner.put(id, c);
-                invalidate();
+                requestRedraw();
                 return true;
             }
             case MotionEvent.ACTION_MOVE:
+            {
+                // Only a stick looks different after a move (a D-pad redraws itself
+                // when its arrow changes); a finger turning the view changes nothing on it.
+                boolean moved = false;
                 for (int i = 0; i < e.getPointerCount(); i++)
                 {
                     int id = e.getPointerId(i);
                     ControlsLayout.Control c = owner.get(id);
-                    if (c != null && c.isJoystick()) moveStick(c, e.getX(i), e.getY(i));
+                    if (c != null && c.isJoystick()) { moveStick(c, e.getX(i), e.getY(i)); moved = true; }
                     else if (c != null && c.isDpad()) moveArrow(c, e.getX(i), e.getY(i));
                     Look look = looks.get(id);
                     if (look != null) moveLook(look, e.getX(i), e.getY(i));
                 }
-                invalidate();
+                if (moved) requestRedraw();
                 return true;
+            }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
             {
@@ -365,7 +418,7 @@ final class TouchControlsView extends View
                     else if (c.isDpad()) setArrow(c, -1);
                     else if (!stillHeld(c)) release(c);
                 }
-                invalidate();
+                requestRedraw();
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
@@ -535,7 +588,7 @@ final class TouchControlsView extends View
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
         }
         else arrows.remove(c);
-        invalidate();
+        requestRedraw();
     }
 
     private void setDirection(ControlsLayout.Control c, Stick s, int dir, boolean down)

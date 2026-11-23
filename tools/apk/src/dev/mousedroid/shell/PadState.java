@@ -24,6 +24,9 @@ import java.nio.ByteOrder;
 //              flipped bit is how the game still sees it.
 //   40  int    width, height of the player's view in pixels: the screen the game
 //              is shown on, whatever resolution it renders at (ScreenCompat.cs)
+//   48  int    written by the game: its frame number (Time.frameCount), so the
+//              controls redraw no faster than the game does (TouchControlsView);
+//              0 until the game's first frame
 //
 // Written from the UI thread only, read from Unity's.
 public final class PadState
@@ -70,6 +73,9 @@ public final class PadState
         buf.putInt(20, (int) (long) lookX);
         buf.putInt(24, (int) (long) lookY);
     }
+
+    /** The game's frame number; 0 before its first frame (or with a game build that does not write it). */
+    static int gameFrame() { return buf.getInt(48); }
 
     /** The size of the player's view, in pixels. */
     static void view(int width, int height)
