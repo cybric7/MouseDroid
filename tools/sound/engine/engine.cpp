@@ -416,7 +416,14 @@ void Engine::start_sound(const Sound* s, Group* g, uint64_t o, int fade_ms, int 
     uint32_t plug = s->src.plugin;
     if (plug == 0x00650002 || plug == 0x00640002 || plug == 0x00660002) {   // Silence, Sine, Tone Generator
         std::string why;
-        auto dec = make_generator(plug, s->src.params.data(), s->src.params.size(), frand(), &why);
+        // These banks keep a source plug-in's settings in an FxCustom item whose id is the
+        // source id; the sound's own block is empty.
+        const std::vector<uint8_t>* params = &s->src.params;
+        if (params->empty()) {
+            auto f = effects.find(s->src.id);
+            if (f != effects.end() && f->second->plugin == plug) params = &f->second->params;
+        }
+        auto dec = make_generator(plug, params->data(), params->size(), frand(), &why);
         if (!dec) return;
         std::vector<uint32_t> vlimits;
         if (!make_room(s, g, o, &vlimits)) return;

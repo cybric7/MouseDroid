@@ -195,7 +195,7 @@ std::unique_ptr<Decoder> make_generator(uint32_t plugin, const uint8_t* p, size_
         static const int kinds[5] = {1, 3, 2, 4, 5};    // sine, triangle, square, sawtooth, white noise (then pink)
         g->gain = db_to_lin(f(0));
         g->f0 = f(4) + f(12) + (f(16) - f(12)) * r01;
-        g->f1 = p[20] ? f(8) + f(25) + (f(29) - f(25)) * r01 : g->f0;
+        g->f1 = n > 20 && p[20] ? f(8) + f(25) + (f(29) - f(25)) * r01 : g->f0;
         uint32_t type = u(33);
         g->kind = type < 5 ? kinds[type] : 6;
         bool envelope = u(37) == 1;

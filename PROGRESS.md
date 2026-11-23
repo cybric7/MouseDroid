@@ -1375,6 +1375,23 @@ Where the GPU cannot render 40 fps no pacing makes it even: a lower limit (30) o
 is the remedy there. The lead costs up to one frame interval of latency while it is high (it is
 high after loading screens and comes down over ~2 minutes).
 
+## 2026-11-23: crash a few minutes into gameplay (sound engine, generated sources)
+
+- **Seen**: SIGSEGV at address 0x14 on UnityMain, always in `libmousesound.so`
+  `mse::make_generator` <- `Engine::start_sound` <- `post_event` (4 tombstones, 1-8 min in).
+  Symbolised by relinking `.cache/sound-build/obj` without strip (same code bytes at the pc).
+- **Cause**: in these banks every Silence/Sine/Tone Generator sound has an empty inline
+  parameter block; its settings are in an FxCustom item whose id is the sound's source id
+  (checked over all banks). The engine passed the empty block, and the Tone branch read
+  `p[20]` without a size check -> null + 0x14. Tone is used by `Play_PlayerDamage_Switch` and
+  the explosion events (barrels, cannon, double barrel, detonate), hence "after a few minutes".
+  Silence did not crash but lasted 0 s (sequences that use it as a 1-4 s gap ran short).
+- **Fix**: `start_sound` takes the FxCustom's block when the sound's own is empty
+  (`engine.cpp`); `make_generator` checks the size before `p[20]` (`decoder.cpp`).
+- **Checked** offline on the phone (`msetool render`): Play_PlayerDamage_Switch (tone 100 ms),
+  Play_barell_explosion + Play_Cannon_Explode (tone 800 ms), Play_BeepSweep_RTPC (1 s) play
+  with no crash. New NO_GAME APK installed. Not yet played in the game.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.
