@@ -4,6 +4,8 @@
 //   info            report the current values
 //   vol=1 | vol=0   volumetric lighting on / off   (SetVolumetricLightingEnabled)
 //   scale=0.7       render scale                   (SetRenderScale)
+//   fps=30          Application.targetFrameRate    (-1 = platform default)
+//   vsync=2         QualitySettings.vSyncCount
 //   <property>=<v>  any other bool / int / float / enum property of the asset
 // The answer goes to files/dump/urp.txt and to the log. Reflection only: this assembly
 // does not reference the pipeline's own assembly.
@@ -29,7 +31,11 @@ namespace MouseDroid
             {
                 try
                 {
-                    if (tok.StartsWith("vol="))
+                    if (tok.StartsWith("fps="))
+                        Application.targetFrameRate = int.Parse(tok.Substring(4));
+                    else if (tok.StartsWith("vsync="))
+                        QualitySettings.vSyncCount = int.Parse(tok.Substring(6));
+                    else if (tok.StartsWith("vol="))
                         t.GetMethod("SetVolumetricLightingEnabled", All).Invoke(asset, new object[] { tok.Substring(4) == "1" });
                     else if (tok.StartsWith("scale="))
                         t.GetMethod("SetRenderScale", All).Invoke(asset, new object[] { float.Parse(tok.Substring(6), CultureInfo.InvariantCulture) });
@@ -65,6 +71,10 @@ namespace MouseDroid
             }
             catch (System.Exception e) { sb.AppendLine("  volumetric state: " + e.Message); }
             sb.AppendLine("  screen " + Screen.width + "x" + Screen.height + " fps target " + Application.targetFrameRate + " vsync " + QualitySettings.vSyncCount);
+            var rates = new StringBuilder();
+            foreach (var r in Screen.resolutions) rates.Append(' ').Append(r.refreshRateRatio.value.ToString("0.##", CultureInfo.InvariantCulture));
+            sb.AppendLine("  refresh current " + Screen.currentResolution.refreshRateRatio.value.ToString("0.##", CultureInfo.InvariantCulture) + ", list" + rates
+                + "; last frame " + (Time.unscaledDeltaTime * 1000f).ToString("0.0", CultureInfo.InvariantCulture) + " ms");
             return sb.ToString();
         }
     }

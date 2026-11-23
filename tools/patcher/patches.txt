@@ -25,6 +25,11 @@ Mouse.dll                   MouseSettings.Utility.DisplayUtility         AppendS
 # "Ultrawide" (wider than 16:9) is every phone. Unless the player enables ultrawide support the game
 # drops such sizes from the list and refuses to apply them; here the screen's shape is not a choice.
 Mouse.dll                   MouseSettings.Utility.DisplayUtility         IsUltraWide                                bool:false
+# ── VSync + Frame Rate Limit (tools/compat/FrameRate.cs) ──
+# Android ignores vSyncCount and treats targetFrameRate -1 as 30 frames/s, so the game's VSync
+# steps and its "unlimited" all ran at 30; both become a real target frame rate.
+*  redirect  UnityEngine.QualitySettings::set_vSyncCount     MouseDroid.Compat.dll  MouseDroid.FrameRate::SetVSyncCount
+*  redirect  UnityEngine.Application::set_targetFrameRate    MouseDroid.Compat.dll  MouseDroid.FrameRate::SetTargetFrameRate
 # ── UI on screens narrower than 16:9 (tools/compat/UiFit.cs) ──
 # The game scales its canvases with the screen's height, which pushes the gun, the notebook and the
 # HUD corners off a squarish screen; narrower than a canvas' reference shape, scale with the width.

@@ -1286,6 +1286,36 @@ rebuild it from aoTuV, the encoder the codebooks come from.
   files decode, bank media as before (56,385; the 46 cut-short prefetch copies as always). New
   NO_GAME APK installed; the game starts on it.
 
+## 2026-11-23: Frame Rate Limit setting fixed
+
+The user reported that Graphics > Frame Rate Limit changed nothing. The game's logic
+(GraphicsStateService.dll, `DisplayOutputHandler.UpdateFrameTiming`) is desktop style: with vSync
+On the limit is only `QualitySettings.vSyncCount` = 1..4 (refresh / N) and `targetFrameRate = -1`;
+with vSync Off it is `targetFrameRate` = the slider, or -1 at the slider's top ("unlimited").
+Measured on the Fold (SurfaceFlinger timestats, `tools/fps.sh`, main menu):
+
+| vSyncCount | targetFrameRate | presented |
+|---|---|---|
+| 1, 2 or 4 | -1 | ~30 fps every time |
+| 0 | -1 | ~30 fps |
+| any | 20 / 60 | 20 / 42-46 fps |
+
+Unity on Android ignores vSyncCount, and -1 means Android's default of 30. So every vSync step
+and "unlimited" ran at 30; only a number with vSync Off worked.
+
+Fix: `tools/compat/FrameRate.cs` + two `redirect` rules in patches.txt (set_vSyncCount,
+set_targetFrameRate). The real target becomes refresh / vSyncCount while vSyncCount > 0, the
+display's highest refresh rate for -1, else the number given; vSyncCount is still passed on so
+the menu's step labels (read back from it) stay right. Checked through the real settings menu:
+vSync On 30 / 60 / 120 -> 31 / 61 / 121 fps; vSync Off slider 30 -> 30, top -> 122 (120 Hz panel).
+The menu at 60 is GPU-bound at times (Samsung overlay GPU 80-100 %).
+
+Also: `tools/urp.sh` takes `fps=N` / `vsync=N` (raw Unity values, not through FrameRate.cs) and
+`info` reports refresh rates; `tools/fps.sh ["<urp tokens>"]` measures what is really presented.
+Testing trick used: build on the PC and copy `work/native/libil2cpp.so` + `work/data/Metadata/
+global-metadata.dat` into `<files>/pkg` via `run-as`, changing `<files>/pkg/.built` so the shell
+re-stages the metadata (MouseActivity.stageIl2cppData).
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.
