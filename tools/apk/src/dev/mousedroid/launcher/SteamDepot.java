@@ -76,7 +76,7 @@ final class SteamDepot
     }
 
     private static final long TIMEOUT = 60;
-    private static final int WORKERS = 8, TRIES = 6, OPEN_FILES = 16;
+    private static final int WORKERS = 8, TRIES = 6, CHUNK_TRIES = 10, OPEN_FILES = 16;
 
     private SteamDepot() {}
 
@@ -127,9 +127,9 @@ final class SteamDepot
                 DepotKeyCallback key = apps.getDepotDecryptionKey(depotId, app).toFuture().get(TIMEOUT, TimeUnit.SECONDS);
                 if (key.getResult() != EResult.OK) continue;
                 owned = true;
-                List<Server> servers = FutureKt.asCompletableFuture(content.getServersForSteamPipe(null, null, scope))
-                    .get(TIMEOUT, TimeUnit.SECONDS);
-                if (servers == null || servers.isEmpty()) throw new IOException("Steam named no content servers.");
+                List<Server> servers = usable(FutureKt.asCompletableFuture(content.getServersForSteamPipe(null, null, scope))
+                    .get(TIMEOUT, TimeUnit.SECONDS), app);
+                if (servers.isEmpty()) throw new IOException("Steam named no content servers.");
                 Long code = FutureKt.asCompletableFuture(
                     content.getManifestRequestCode(depotId, app, manifestId, "public", null, scope)).get(TIMEOUT, TimeUnit.SECONDS);
                 try (Client cdn = new Client(steam))
@@ -157,6 +157,40 @@ final class SteamDepot
         {
             CoroutineScopeKt.cancel(scope, null);
         }
+    }
+
+    /**
+     * The servers worth asking, least loaded first, as DepotDownloader picks them: Steam's own
+     * content servers ("SteamCache", "CDN") that serve this app over HTTPS, not ISP caches or
+     * Steam China.
+     */
+    private static List<Server> usable(List<Server> all, int app)
+    {
+        List<Server> out = new ArrayList<>();
+        if (all == null) return out;
+        for (Server s : all)
+        {
+            String type = s.getType();
+            if (!"SteamCache".equals(type) && !"CDN".equals(type)) continue;
+            if (s.getSteamChinaOnly()) continue;
+            // Plain-HTTP servers (seen: alibaba, edgenext) are refused by Android's cleartext
+            // policy for this app, so every try on one is lost.
+            if (s.getProtocol() != Server.ConnectionProtocol.HTTPS) continue;
+            int[] allowed = s.getAllowedAppIds();
+            if (allowed != null && allowed.length > 0)
+            {
+                boolean ok = false;
+                for (int a : allowed) if (a == app) { ok = true; break; }
+                if (!ok) continue;
+            }
+            out.add(s);
+        }
+        if (out.isEmpty()) out.addAll(all);   // nothing matched: better any server than none
+        out.sort((a, b) -> Float.compare(a.getWeightedLoad(), b.getWeightedLoad()));
+        StringBuilder names = new StringBuilder();
+        for (Server s : out) names.append(names.length() == 0 ? "" : ", ").append(s.getHost()).append(" (").append(s.getType()).append(")");
+        LauncherLog.log("Steam content servers: " + names);
+        return out;
     }
 
     private static void check(Listener l)
@@ -297,24 +331,34 @@ final class SteamDepot
                               ChunkData chunk, FileChannel channel, boolean lookFirst, Listener listener) throws Exception
     {
         int length = chunk.getUncompressedLength();
-        byte[] buffer = new byte[length];
+        // With a depot key, JavaSteam wants room for the chunk as sent (its CompressedLength), and an
+        // incompressible chunk (MOUSE's data.unity3d and bundles are compressed already) is sent
+        // slightly larger than it is. Its error then wrongly says "since no depot key was provided".
+        byte[] buffer = new byte[Math.max(length, chunk.getCompressedLength())];
         if (lookFirst && chunk.getChunkID() != null)
         {
-            ByteBuffer have = ByteBuffer.wrap(buffer);
+            ByteBuffer have = ByteBuffer.wrap(buffer, 0, length);
             long at = chunk.getOffset();
             while (have.hasRemaining())
             {
                 int n = channel.read(have, at + have.position());
                 if (n <= 0) break;
             }
-            if (!have.hasRemaining()
-                && Arrays.equals(MessageDigest.getInstance("SHA-1").digest(buffer), chunk.getChunkID())) return;
+            if (!have.hasRemaining())
+            {
+                MessageDigest sha = MessageDigest.getInstance("SHA-1");
+                sha.update(buffer, 0, length);
+                if (Arrays.equals(sha.digest(), chunk.getChunkID())) return;
+            }
         }
+        // A busy content server answers 503 for a while; one bad answer must not end a 10 GB
+        // download. Each try goes to the next server, waiting longer each time (about a minute
+        // in all before the chunk, and with it the run, gives up).
         Exception last = null;
-        for (int attempt = 0; attempt < TRIES; attempt++)
+        for (int attempt = 0; attempt < CHUNK_TRIES; attempt++)
         {
             check(listener);
-            Server server = servers.get(Math.floorMod(nextServer.getAndIncrement(), Math.min(servers.size(), WORKERS)));
+            Server server = servers.get(Math.floorMod(nextServer.getAndIncrement(), servers.size()));
             try
             {
                 int written = cdn.downloadDepotChunkFuture(depotId, chunk, server, buffer, key).get(TIMEOUT, TimeUnit.SECONDS);
@@ -328,7 +372,8 @@ final class SteamDepot
             catch (Exception e)
             {
                 last = e; // another content server, after a breath
-                try { Thread.sleep(300L * (attempt + 1)); }
+                LauncherLog.log("  chunk try " + (attempt + 1) + "/" + CHUNK_TRIES + " on " + server.getHost() + ": " + e);
+                try { Thread.sleep(Math.min(500L << attempt, 10_000L)); }
                 catch (InterruptedException i) { throw new CancellationException(); }
             }
         }
