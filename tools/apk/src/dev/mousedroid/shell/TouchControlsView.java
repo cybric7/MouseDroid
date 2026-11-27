@@ -77,6 +77,7 @@ final class TouchControlsView extends View
     private static final class Look
     {
         float x, y, startX, startY;
+        float nowX, nowY;   // where the finger is, whether or not it has turned anything
         boolean live;
     }
 
@@ -89,6 +90,17 @@ final class TouchControlsView extends View
     private final java.util.IdentityHashMap<ControlsLayout.Control, Integer> arrows =
         new java.util.IdentityHashMap<>();
 
+    // The weapon wheel. Holding the Weapons button (gamepad Y) for a quarter of a second
+    // opens it, letting go picks the weapon highlighted and closes it -- and while it is
+    // open the game shows the cursor, which is how this view tells a menu. So a Weapons
+    // button held when a menu opens is kept held (everything else is let go, as for any
+    // menu), and one finger picks a slot as the left stick would: the finger holding the
+    // button, sliding from where it was when the wheel opened, or a second finger dragged
+    // anywhere. The wheel keeps its highlight when the stick returns to the middle.
+    private int aimPointer = -1;
+    private float aimX, aimY;
+    private static final float AIM_DP = 40f;   // finger travel for a full stick push
+
     // The game says whether it is being played or showing a menu; asked a few
     // times a second, which is as fast as a menu opens.
     private final Runnable modePoll = new Runnable()
@@ -99,7 +111,11 @@ final class TouchControlsView extends View
             if (now != gameplay)
             {
                 gameplay = now;
-                if (!editing) releaseAll();
+                if (!editing)
+                {
+                    if (now) releaseAll();
+                    else releaseForMenu();
+                }
                 invalidate();
                 syncStickViews();
             }
@@ -260,10 +276,18 @@ final class TouchControlsView extends View
                 stickViews.put(c, v);
                 parent.addView(v, parent.indexOfChild(this) + 1, new android.widget.FrameLayout.LayoutParams(1, 1));
             }
-            boolean show = !editing && shown(c) && getWidth() > 0;
+            // Hidden with this view too (a physical controller in use, MouseActivity.noticePad):
+            // the stick views are its siblings, so they do not go with it by themselves.
+            boolean show = !editing && getVisibility() == VISIBLE && shown(c) && getWidth() > 0;
             v.setVisibility(show ? VISIBLE : GONE);
             if (show) v.place();
         }
+    }
+
+    @Override public void setVisibility(int visibility)
+    {
+        super.setVisibility(visibility);
+        syncStickViews();
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh)
@@ -351,9 +375,63 @@ final class TouchControlsView extends View
         owner.clear();
         looks.clear();
         pressed.clear();
+        aimPointer = -1;
         PadState.releaseAll();
         invalidate();
         syncStickViews();
+    }
+
+    /**
+     * A menu has opened: let go of everything but a held Weapons button, which may have
+     * opened it (the weapon wheel, see aimPointer). Its finger then picks the slot.
+     */
+    private void releaseForMenu()
+    {
+        ControlsLayout.Control weapons = null;
+        int weaponsPointer = -1;
+        for (int i = 0; i < owner.size(); i++)
+        {
+            ControlsLayout.Control c = owner.valueAt(i);
+            if (c.pad == PadState.NORTH && pressed.contains(c))
+            {
+                weapons = c;
+                weaponsPointer = owner.keyAt(i);
+                break;
+            }
+        }
+        if (weapons == null) { releaseAll(); return; }
+        Look look = looks.get(weaponsPointer);
+        for (ControlsLayout.Control c : new ArrayList<>(pressed)) if (c != weapons) release(c);
+        for (ControlsLayout.Control c : new ArrayList<>(sticks.keySet())) endStick(c);
+        for (ControlsLayout.Control c : new ArrayList<>(arrows.keySet())) setArrow(c, -1);
+        // Only the fingers holding the Weapons button stay; others lifting now do nothing.
+        for (int i = owner.size() - 1; i >= 0; i--) if (owner.valueAt(i) != weapons) owner.removeAt(i);
+        looks.clear();
+        PadState.stick(0, 0f, 0f);
+        PadState.stick(1, 0f, 0f);
+        aimPointer = weaponsPointer;
+        aimX = look != null ? look.nowX : cx(weapons);
+        aimY = look != null ? look.nowY : cy(weapons);
+        invalidate();
+        syncStickViews();
+    }
+
+    /** The weapon wheel is open: a held Weapons button carried into a menu (releaseForMenu). */
+    private boolean wheelOpen()
+    {
+        if (gameplay) return false;
+        for (ControlsLayout.Control c : pressed) if (c.pad == PadState.NORTH) return true;
+        return false;
+    }
+
+    /** A wheel-picking finger at (x, y): the left stick, pushed from where the finger started. */
+    private void aim(float x, float y)
+    {
+        float r = AIM_DP * density;
+        float dx = (x - aimX) / r, dy = (y - aimY) / r;
+        float mag = (float) Math.sqrt(dx * dx + dy * dy);
+        if (mag > 1f) { dx /= mag; dy /= mag; }
+        PadState.stick(0, dx, -dy);
     }
 
     @Override protected void onAttachedToWindow()
@@ -385,6 +463,8 @@ final class TouchControlsView extends View
     {
         if (editing) return true;
         if (c.hidden) return false;
+        // Held into a menu (the Weapons button holding the weapon wheel open).
+        if (pressed.contains(c)) return true;
         if (c.menuOnly) return !gameplay;
         return gameplay || c.showsInMenu();
     }
@@ -480,6 +560,15 @@ final class TouchControlsView extends View
             {
                 int id = e.getPointerId(index);
                 float x = e.getX(index), y = e.getY(index);
+                if (wheelOpen())
+                {
+                    // Another finger while the weapon wheel is open: it picks the weapon.
+                    aimPointer = id;
+                    aimX = x;
+                    aimY = y;
+                    PadState.stick(0, 0f, 0f);
+                    return true;
+                }
                 ControlsLayout.Control c = hit(x, y, gameplay);
                 if (c == null)
                 {
@@ -519,6 +608,7 @@ final class TouchControlsView extends View
                 for (int i = 0; i < e.getPointerCount(); i++)
                 {
                     int id = e.getPointerId(i);
+                    if (id == aimPointer && wheelOpen()) { aim(e.getX(i), e.getY(i)); continue; }
                     ControlsLayout.Control c = owner.get(id);
                     if (c != null && c.isJoystick()) { moveStick(c, e.getX(i), e.getY(i)); requestStick(c); }
                     else if (c != null && c.isDpad()) moveArrow(c, e.getX(i), e.getY(i));
@@ -532,6 +622,12 @@ final class TouchControlsView extends View
             {
                 int id = e.getPointerId(index);
                 looks.remove(id);
+                if (id == aimPointer)
+                {
+                    // The highlighted slot stays highlighted with the stick back in the middle.
+                    aimPointer = -1;
+                    PadState.stick(0, 0f, 0f);
+                }
                 ControlsLayout.Control c = owner.get(id);
                 owner.remove(id);
                 if (c != null)
@@ -555,14 +651,16 @@ final class TouchControlsView extends View
     private void startLook(int id, float x, float y, boolean live)
     {
         Look look = new Look();
-        look.x = look.startX = x;
-        look.y = look.startY = y;
+        look.x = look.startX = look.nowX = x;
+        look.y = look.startY = look.nowY = y;
         look.live = live;
         looks.put(id, look);
     }
 
     private void moveLook(Look look, float x, float y)
     {
+        look.nowX = x;
+        look.nowY = y;
         if (!look.live)
         {
             // On a button: a press is not a swipe until it clearly moves.

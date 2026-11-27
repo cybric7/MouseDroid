@@ -1392,6 +1392,50 @@ high after loading screens and comes down over ~2 minutes).
   Play_barell_explosion + Play_Cannon_Explode (tone 800 ms), Play_BeepSweep_RTPC (1 s) play
   with no crash. New NO_GAME APK installed. Not yet played in the game.
 
+## 2026-11-25: weapon wheel long press, rumble on the controller
+
+Installed on the Fold the same day (NO_GAME APK + PC game build in `<files>/pkg`); the user
+tested the first version, see Rumble below.
+
+- **Weapon wheel (on-screen Weapons = gamepad Y)**: the game opens the wheel after Y is held
+  0.25 s (`StarterAssetsInputs.HandleInventoryKey`) and picks the highlighted slot when Y is let go.
+  The wheel is a FunctionalUiWindow, which calls `Utilities.EnableCursor` -> the shell sees a menu
+  -> `TouchControlsView.modePoll` called `releaseAll()` -> Y went up and the wheel closed at once,
+  picking slot 0. Now going into a menu keeps a held Y (everything else is still let go:
+  `releaseForMenu`), the button stays drawn while held, and a finger picks the slot through the
+  left stick (the wheel reads `UI/InventorySelectionStick` = `<Gamepad>/leftStick`, dead zone
+  0.5): the finger holding Y sliding from where it was when the wheel opened, or a second finger
+  dragged anywhere; 40 dp of travel = full push. Letting go of Y picks, as on a controller.
+- **Rumble**: the game adds a Wwise Motion output (`AddOutput("Default_Motion_Device", 0)`)
+  whenever `Gamepad.current != null` -- the on-screen controls' virtual pad counts. Wwise's
+  Android `libAkMotion.so` (AkMotionSink/Android) only ever drives the vibrator it gets from the
+  activity's `getSystemService("vibrator")` (called from native code), the phone's.
+  - First try: return the controller's vibrator there, and re-add the output on controller
+    changes (`Rumble.cs`, reflection on `InputManager.UpdateControllerVibration`). On the Fold
+    with a DualSense Edge: rumble only when the controller was connected before the game
+    started -- the plug-in keeps the object it got for good (it looks it up outside AddOutput),
+    and Android 15+ touch feedback (`ViewRootImpl` -> `getSystemService(Vibrator.class)
+    .performHapticFeedback`) went to the controller too ("performHapticFeedback is not supported").
+  - Now: `ControllerRumble.Target`, a `Vibrator` subclass that forwards every call to whatever is
+    connected at that moment (controller motors, else the phone), handed only to native callers
+    (the frame below `getSystemService` is a native method, or there is none). The plug-in finds
+    its methods with `GetObjectClass`, but Unity's engine also asks from native code
+    (`SystemInfo.supportsVibration`) and calls `android/os/Vibrator` methods, so it must be a
+    real `Vibrator`. Its constructor is public in the framework but package-private in the
+    SDK's android.jar: `tools/apk/compile-stubs/android/os/Vibrator.java` is put ahead of
+    android.jar for javac only (build_apk.sh), never dexed. If the device refuses the hidden
+    constructor, the shell falls back to the controller's own vibrator (logcat `rumble: no
+    forwarding vibrator`). `Rumble.cs` and PadState offset 52 were removed again.
+- **Built-in sound engine still has no rumble**: MotionSource (157 sounds) is not played. Each one
+  is an FxCustom (plug-in 0x01990002, 38-byte block) whose params 2 and 4 are driven by time
+  modulator curves (e.g. kick: 0.5 s curves), on the `GameplayHaptics` bus under
+  `Motion Factory Bus` (`haptic_strength` RTPC). Doing it means rendering those two curves per
+  voice to motor levels and sending them to the controller's vibrator from Java.
+- To check on the phone: hold Weapons in game (wheel stays open, slide to pick, let go to equip);
+  short tap still swaps to the previous weapon; with sound engine = Wwise and a controller
+  connected, rumble on the controller only; connect or disconnect a controller mid-game
+  (logcat tag MouseDroid: `rumble: now on the controller` / `the phone`).
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.

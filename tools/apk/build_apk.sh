@@ -179,7 +179,13 @@ if [ "$NO_GAME" = 1 ]; then
 else
     BASE_SRC=("$AP/Source/com/unity3d/player/UnityPlayerActivity.java" "$HERE/base/apk-engine/dev/mousedroid/shell/PlayerBase.java")
 fi
-"$JDK/javac.exe" --release 17 -nowarn -encoding UTF-8 -cp "$CP" -d "$(win "$W/classes")" \
+# Compile-time stand-ins for framework classes the SDK hides a member of (tools/apk/compile-stubs:
+# android.os.Vibrator's constructor, for ControllerRumble). Ahead of android.jar for javac only;
+# they are built outside $W/classes, so d8 never packages them and the device's own classes run.
+rm -rf "$W/compile-stubs"; mkdir -p "$W/compile-stubs"
+"$JDK/javac.exe" --release 17 -nowarn -encoding UTF-8 -cp "$(win "$ANDROID_JAR")" -d "$(win "$W/compile-stubs")" \
+    $(find "$HERE/compile-stubs" -name '*.java' | while read -r f; do win "$f"; done)
+"$JDK/javac.exe" --release 17 -nowarn -encoding UTF-8 -cp "$(win "$W/compile-stubs");$CP" -d "$(win "$W/classes")" \
     $(for f in "${BASE_SRC[@]}"; do win "$f"; done) \
     $(for f in "$HERE"/src/dev/mousedroid/shell/*.java "$HERE"/src/dev/mousedroid/launcher/*.java; do win "$f"; done)
 # Kotlin: the on-phone build (src-kt, package dev.mousedroid.build), ported from SilksongAndroid's

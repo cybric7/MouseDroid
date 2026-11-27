@@ -63,6 +63,7 @@ public class MouseActivity extends PlayerBase
     private boolean pausedForEdit;
     private boolean resumed;
     private TabletopMode tabletop;
+    private ControllerRumble rumble;
     // Half folded upright (see TabletopMode): the orientation the engine asked
     // for is kept here and given back when the device is opened flat.
     private boolean upright;
@@ -97,6 +98,66 @@ public class MouseActivity extends PlayerBase
         // The launcher's "Half-folded mode" box; it is another process, so read afresh.
         if (getSharedPreferences("launcher", MODE_PRIVATE | MODE_MULTI_PROCESS).getBoolean("tabletop", true))
             addTabletop();
+        rumble = new ControllerRumble(this);
+        rumble.start();
+    }
+
+    private android.os.Vibrator rumbleTarget;
+    private boolean rumbleTried;
+
+    /**
+     * The game's rumble goes to whichever vibrator this returns: Wwise's Motion plug-in asks
+     * for it from native code. Native callers (that and Unity's engine) get one that follows
+     * the controllers (ControllerRumble); Java callers -- Android's own touch feedback among
+     * them -- get the phone's, as always.
+     */
+    @SuppressWarnings("deprecation")   // VIBRATOR_SERVICE: what the plug-in asks for
+    @Override public Object getSystemService(String name)
+    {
+        if (VIBRATOR_SERVICE.equals(name)) logVibratorCaller();
+        if (VIBRATOR_SERVICE.equals(name) && calledFromNative())
+        {
+            synchronized (this)
+            {
+                if (!rumbleTried)
+                {
+                    rumbleTried = true;
+                    rumbleTarget = ControllerRumble.target((android.os.Vibrator) super.getSystemService(name));
+                }
+                if (rumbleTarget != null) return rumbleTarget;
+            }
+            android.os.Vibrator pad = ControllerRumble.padVibrator();
+            if (pad != null) return pad;
+        }
+        return super.getSystemService(name);
+    }
+
+    private int vibratorCallsLogged;
+
+    /** Who asks for the vibrator: the first few askers, on the thread they ask from. */
+    private void logVibratorCaller()
+    {
+        if (vibratorCallsLogged >= 8) return;
+        vibratorCallsLogged++;
+        StackTraceElement[] st = new Throwable().getStackTrace();
+        StringBuilder sb = new StringBuilder("rumble: vibrator asked for on ")
+            .append(Thread.currentThread().getName()).append(", native caller ").append(calledFromNative(1))
+            .append(", stack");
+        for (int i = 1; i < Math.min(st.length, 6); i++) sb.append(" | ").append(st[i]);
+        Log.i(TAG, sb.toString());
+    }
+
+    /** True when the method calling this one was called by native code through JNI. */
+    private static boolean calledFromNative() { return calledFromNative(1); }
+
+    /** The same, for the method `depth` frames further up than the caller of this one. */
+    private static boolean calledFromNative(int depth)
+    {
+        StackTraceElement[] st = new Throwable().getStackTrace();
+        // [0] here, [1] the overload above or the logger, [depth + 1] getSystemService,
+        // [depth + 2] its caller: a native method, or nothing on a thread native code attached.
+        int caller = depth + 2;
+        return st.length <= caller || st[caller].isNativeMethod();
     }
 
     private void addTabletop()
@@ -317,6 +378,7 @@ public class MouseActivity extends PlayerBase
     @Override protected void onDestroy()
     {
         if (tabletop != null) tabletop.onDestroy();
+        if (rumble != null) rumble.stop();
         super.onDestroy();
     }
 
