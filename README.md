@@ -7,9 +7,8 @@ frame generation and optional Steam integration for game files and cloud saves.
   <img src="tools/apk/icon/logo.png" alt="MouseDroid logo" width="180" />
 </p>
 
-<!-- Ko-fi: replace YOUR-KOFI-NAME (here and in "Support the project" below) with your Ko-fi page name. -->
 <p align="center">
-  <a href="https://ko-fi.com/YOUR-KOFI-NAME"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" /></a>
+  <a href="https://ko-fi.com/cybric"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Cybric on Ko-fi" /></a>
 </p>
 
 > **Work in progress.** The game plays on the test device (Samsung Galaxy Z Fold, Snapdragon,
@@ -47,8 +46,7 @@ frame generation and optional Steam integration for game files and cloud saves.
 ## Setup
 
 1. Download the latest APK from
-   [Releases](https://github.com/YOUR-GITHUB-NAME/MouseDroid/releases/latest) and install it.
-   <!-- Replace YOUR-GITHUB-NAME once the repository is published. -->
+   [Releases](https://github.com/cybric7/MouseDroid/releases/latest) and install it.
 2. Supply your own game files: let the app download them by signing in to Steam
    (**Game files → Download from Steam**, about 10 GB), or copy them across yourself and press
    **Choose folder…**.
@@ -172,10 +170,10 @@ APK build itself. Run everything from Git Bash on Windows. For the development l
 
 ## Support the project
 
-If you enjoy the port and want to support its development:
+If you enjoy the port and want to support its development, you can buy Cybric a coffee on
+[Ko-fi](https://ko-fi.com/cybric):
 
-<!-- Ko-fi: replace YOUR-KOFI-NAME with your Ko-fi page name. -->
-<a href="https://ko-fi.com/YOUR-KOFI-NAME"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" /></a>
+<a href="https://ko-fi.com/cybric"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Cybric on Ko-fi" /></a>
 
 ## AI assistance
 

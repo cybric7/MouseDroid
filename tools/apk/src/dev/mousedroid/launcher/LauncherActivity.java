@@ -43,8 +43,8 @@ import java.util.concurrent.Executors;
 public class LauncherActivity extends Activity
 {
     private static final String GAME_ACTIVITY = "dev.mousedroid.shell.MouseActivity";
-    /** The "Buy me a coffee" link at the foot of the launcher. Empty: the link says "Coming soon". */
-    private static final String BUY_ME_A_COFFEE_URL = "";
+    /** The "Buy me a coffee" link at the top of the launcher (Cybric's Ko-fi page). Empty: the link says "Coming soon". */
+    private static final String BUY_ME_A_COFFEE_URL = "https://ko-fi.com/cybric";
     private static final int SECTION_GAP = 10;
     private static final int REQ_LOGIN = 1, REQ_LOSSLESS_DLL = 2, REQ_GAME_FOLDER = 3, REQ_FILE_ACCESS = 4,
         REQ_WWISE_FOLDER = 5, REQ_WWISE_ACCESS = 6;
