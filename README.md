@@ -1,0 +1,207 @@
+# MouseDroid
+
+**MOUSE: P.I. For Hire** Android port with on-screen shooter controls, foldable support,
+frame generation and optional Steam integration for game files and cloud saves.
+
+<p align="center">
+  <img src="tools/apk/icon/logo.png" alt="MouseDroid logo" width="180" />
+</p>
+
+<!-- Ko-fi: replace YOUR-KOFI-NAME (here and in "Support the project" below) with your Ko-fi page name. -->
+<p align="center">
+  <a href="https://ko-fi.com/YOUR-KOFI-NAME"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" /></a>
+</p>
+
+> **Work in progress.** The game plays on the test device (Samsung Galaxy Z Fold, Snapdragon,
+> Android 17): menus, gameplay, saves, sound and music all work. Some visuals have not been
+> compared with the PC version yet, and building on the phone from a real Steam download has
+> not been tested end to end. See [Known issues](#known-issues).
+
+## Features
+
+- **Runs the PC game on Android**: MOUSE only ships for Windows with Direct3D 11 shaders. The
+  port converts every shader to Vulkan, retargets the game's data for Android and compiles the
+  game's code to native arm64 through IL2CPP.
+- **Built-in sound engine**: MOUSE uses Wwise, and Audiokinetic's Android libraries can't be
+  distributed. The port has its own sound engine that plays the game's sound banks: effects,
+  dialogue, interactive music, reverb and audio effects. You can switch to the original Wwise on the
+  launcher's Sound card if you have the libraries yourself.
+- **On-screen controls for a shooter**: a virtual gamepad with drag-to-look anywhere on the
+  screen. Fire and aim with one thumb, use a long press for the weapon wheel, and tap menus
+  directly. Layouts can be edited in game.
+- **Controllers**: the game's own gamepad support, prompts and menus, with rumble on the
+  controller.
+- **Foldables (half-folded)**: hold the phone half open like a laptop. The game moves to the
+  top half and the controls to the bottom half. Open it flat and the game gets the whole screen.
+- **Frame generation (optional)**: Lossless Scaling frame generation (2x, 3x, 4x) through
+  [Bloodframe](#credits), using the `Lossless.dll` from your own copy of Lossless Scaling.
+- **Fits the phone**: full screen with no system bars, a Resolution setting in the phone's own
+  aspect ratio (40–100 %), and a working Frame Rate Limit with frame pacing.
+- **Steam integration (optional)**: sign in to download your game files and to sync your
+  Steam Cloud saves. PC saves load unchanged.
+- **Compilation on device**: the APK holds no game, no engine and no Wwise. Supply the game
+  files, and the phone builds the game itself (about 40 minutes the first time).
+- **Fully open source and legal**: you supply your own game files, through Steam sign-in or by
+  copying them over.
+
+## Setup
+
+1. Download the latest APK from
+   [Releases](https://github.com/YOUR-GITHUB-NAME/MouseDroid/releases/latest) and install it.
+   <!-- Replace YOUR-GITHUB-NAME once the repository is published. -->
+2. Supply your own game files: let the app download them by signing in to Steam
+   (**Game files → Download from Steam**, about 10 GB), or copy them across yourself and press
+   **Choose folder…**.
+3. Press **Build on this phone**. The app fetches what it needs (compiler, .NET, Python and
+   Unity's Android player), then builds the game's code and converts its data. This takes
+   about 40 minutes the first time.
+4. Play!
+
+The build needs a few GB of free space on top of the game files (the converted data is about
+8 GB). Saves live in the app's folder, `Android/data/dev.mousedroid/files/Save`.
+
+### Supplying the game files yourself
+
+If you'd rather not sign in on the phone, download the game's **Windows** depot on a PC with
+[DepotDownloader](https://github.com/SteamRE/DepotDownloader), or copy your Steam install
+(`steamapps/common/MOUSE`):
+
+```sh
+DepotDownloader -app 2416450 -depot 2416451 -username <your account> -password <your password> -dir MOUSE
+```
+
+Copy the whole folder onto the phone's own storage, then press **Choose folder…** in the app and
+pick it:
+
+```
+MOUSE/                        <-- pick THIS one
+├── MOUSE.exe
+├── UnityPlayer.dll
+└── MOUSE_Data/
+    ├── Managed/
+    ├── StreamingAssets/
+    │   ├── aa/
+    │   └── Audio/
+    ├── boot.config
+    ├── data.unity3d
+    └── ...
+```
+
+**Leave the folder where it is.** The app reads the game from there and does not copy it.
+
+### Optional: Wwise and frame generation
+
+- **Wwise**: the built-in sound engine is the default. To use Audiokinetic's engine instead,
+  import the Wwise 2024.1.13 Android libraries from your own Audiokinetic Launcher install on
+  the launcher's **Sound** card.
+- **Frame generation**: on the **Frame generation** card, use **Get from Steam** (Lossless
+  Scaling, app 993090, needs a copy you own) or **Choose file…** to pick your `Lossless.dll`.
+  Then pick 2x, 3x or 4x.
+
+## Steam Cloud Saves
+
+Sign in to Steam in the launcher to sync your saves. They are downloaded before you play and
+uploaded when you quit. Saves from the PC version load as they are.
+Sign-in uses [JavaSteam](https://github.com/Longi94/JavaSteam).
+
+## Building on a PC
+
+Most people won't need this: the phone builds the game itself. A PC build is faster for
+development, though. It makes an APK with the game's code built in, plus the converted data.
+
+One command does the whole build. Give it your game folder:
+
+```bash
+# from the repository root, in Git Bash
+bash tools/build_pc.sh "D:\SteamLibrary\steamapps\common\MOUSE"
+```
+
+- The game's code and its data are built at the same time.
+- Data steps whose inputs haven't changed are skipped: after a Steam update only the replaced
+  bundles are redone, and after a converter change only the bundles with shaders.
+- It checks the toolchain first and lists anything missing before it starts.
+- The first build takes about 3.5 minutes, later builds about 2.5 minutes (on a 24-thread PC).
+
+Outputs: `build/MouseDroid-dev.apk` (the app, with the game's code) and `build/data.apk` (the
+game's converted data, about 4.2 GB). Logs: `work/logs/code.log`, `work/logs/data.log`.
+
+| Option | What it does |
+| --- | --- |
+| `--install` | Also puts the build on the phone: installs the APK and sends `data.apk` (changed chunks only), the bundles and the sound banks (newer files only). Uses `ADB_SERIAL`, or the one connected phone. **This replaces the game data on the phone.** |
+| `--code-only` | Builds only the code and the APK |
+| `--data-only` | Builds only the data (needs one earlier code build) |
+| `--force-data` | Reconverts all data, even if nothing changed |
+
+To build the APK that goes on Releases (no game, engine or Wwise in it; the phone builds the
+rest):
+
+```bash
+NO_GAME=1 bash tools/apk/build_apk.sh - work/stubs build/MouseDroid-nogame.apk
+```
+
+### What the PC needs
+
+`tools/build_pc.sh` checks all of these and names any that are missing:
+
+| Tool | Where it goes |
+| --- | --- |
+| Unity 6000.3.13f1 Android player module, and IL2CPP from the Linux editor | `.cache/unity-6000.3.13f1/android`, `.cache/unity-6000.3.13f1/editor` |
+| .NET 8 SDK (portable) | `.cache/dotnet` |
+| Python venv with `UnityPy`, `lz4`, `dnfile`, `pillow` | `.cache/venv` |
+| Android SDK: NDK 27.2.12479018, build-tools 36.0.0, platform 36 | `%LOCALAPPDATA%\Android\Sdk` |
+| JDK 17 | `~/.cache/silksong/jdk17` |
+| Kotlin 2.1.0 compiler (in the Gradle cache, e.g. after building SilksongAndroid's launcher once) | `~/.gradle/caches` |
+| Input System 1.19.0 package source (packages.unity.com) | `.cache/packages/com.unity.inputsystem` |
+| Shader compiler (HLSLcc + glslang; MSVC Build Tools) | `tools/shader-port/native/build.bat` → `unityvk.exe` |
+| IL patcher | `dotnet build tools/patcher -o tools/patcher/bin` |
+| Wwise Unity integration (optional, for the sound-call map; Audiokinetic Launcher) | `.cache/wwise-unity` |
+
+The launcher's libraries and the Mono runtime for the on-phone build are downloaded by the
+APK build itself. Run everything from Git Bash on Windows. For the development loop
+(deploying, logs, screenshots, debugging tools), see [PROGRESS.md](PROGRESS.md).
+
+## Known issues
+
+- Volumetric lighting, rain and the procedural sky run, but haven't been compared with the PC
+  version yet.
+- The calibration and settings preview panes are black.
+- The first launch after installing a new APK can hang on a black screen. Close the app and
+  start it again.
+- The on-phone build hasn't been tested end to end from a real Steam download yet.
+- Tested on one device only (Samsung Galaxy Z Fold). Reports from other phones are welcome.
+
+## Support the project
+
+If you enjoy the port and want to support its development:
+
+<!-- Ko-fi: replace YOUR-KOFI-NAME with your Ko-fi page name. -->
+<a href="https://ko-fi.com/YOUR-KOFI-NAME"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" /></a>
+
+## AI assistance
+
+Much of this project was written with AI assistance (Claude). Everything is reviewed and
+tested on real hardware.
+
+## Legal
+
+This repository and its APK contain no game content: no MOUSE code, data, shaders or sound,
+and nothing made by Unity or Audiokinetic. You supply your own copy of the game, and the
+build runs on your PC or your phone. MOUSE: P.I. For Hire belongs to its developer and
+publisher. Wwise belongs to Audiokinetic and is never included; the built-in sound engine
+contains no Audiokinetic code. Lossless Scaling and its `Lossless.dll` are never included.
+
+<!-- Licence: add a LICENSE file and link it here. -->
+The licences of the third-party components built into the APK ship inside it, in
+`assets/licenses`.
+
+## Credits
+
+- [SilksongAndroid](https://github.com/jakobkhansen/SilksongAndroid) by jakobkhansen: the
+  approach this port follows (on-device IL2CPP build, Steam integration, launcher), and the
+  on-screen controls and foldable code it builds on.
+- Bloodframe (Lossless Scaling frame generation on Android, MIT, based on lsfg-vk).
+- [JavaSteam](https://github.com/Longi94/JavaSteam): Steam sign-in, downloads and cloud saves.
+- HLSLcc, glslang and lz4: shader conversion and data compression.
+- libogg, libvorbis, aoTuV, libopus, vgmstream and ww2ogg: the built-in sound engine's decoders.
+- [UnityPy](https://github.com/K0lb3/UnityPy) and [Mono.Cecil](https://github.com/jbevain/cecil):
+  data and code patching.

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Code side of the MouseDroid build, on the PC:
 #   stage assemblies -> rebuilt packages -> IL patches -> IL2CPP -> libil2cpp.so -> APK
-# The data side (data.unity3d, bundles, data.apk) is tools/build_data.sh.
+# The whole build in one command (code and data, from a game folder you name) is tools/build_pc.sh.
+# The game's MOUSE_Data folder comes from MOUSE_GAME_DATA (any path form), else the Steam default.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W="$ROOT/work"; E="$ROOT/.cache/unity-6000.3.13f1"
-GAME=/d/SteamLibrary/steamapps/common/MOUSE/MOUSE_Data
+GAME=$(cygpath -u "${MOUSE_GAME_DATA:-D:/SteamLibrary/steamapps/common/MOUSE/MOUSE_Data}")
+export MOUSE_GAME_DATA=$(cygpath -m "$GAME")
 export DOTNET_ROOT="$ROOT/.cache/dotnet" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 PY="${PY:-python}"
 step() { echo "=== $* ($(date +%H:%M:%S))"; }
@@ -23,7 +25,14 @@ cp "$W/packages/"*.dll "$W/asm/"
 step "patching game code"
 "$PY" "$ROOT/tools/compat/build_compat.py" "$W/packages/MouseDroid.Compat.dll"
 cp "$W/packages/MouseDroid.Compat.dll" "$W/asm/"
-"$PY" "$ROOT/tools/wwise/pinvoke_map.py" "$ROOT/.cache/wwise-unity/Assets/Wwise/API/Runtime/Generated" "$W/ak_pinvoke_map.txt" | head -1
+# The Wwise entry-point map, from Audiokinetic's C# sources when they are installed here;
+# otherwise the map an earlier build left in work/ is used as it is.
+WWISE_GEN="$ROOT/.cache/wwise-unity/Assets/Wwise/API/Runtime/Generated"
+if [ -d "$WWISE_GEN" ]; then
+    "$PY" "$ROOT/tools/wwise/pinvoke_map.py" "$WWISE_GEN" "$W/ak_pinvoke_map.txt" | head -1
+elif [ ! -f "$W/ak_pinvoke_map.txt" ]; then
+    echo "no Wwise integration at $WWISE_GEN and no work/ak_pinvoke_map.txt: the sound calls cannot be remapped" >&2; exit 1
+fi
 "$PY" "$ROOT/tools/stubs/gen_stubs.py" "$GAME/Managed" "$W/stubs" | tail -1
 "$DOTNET_ROOT/dotnet.exe" "$ROOT/tools/patcher/bin/MousePatcher.dll" "$W/asm" "$ROOT/tools/patcher/patches.txt"
 

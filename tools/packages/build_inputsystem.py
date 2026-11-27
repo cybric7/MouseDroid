@@ -19,7 +19,7 @@ CSC = os.path.join(DOTNET, 'sdk', '8.0.427', 'Roslyn', 'bincore', 'csc.dll')
 UNITY = os.path.join(ROOT, '.cache', 'unity-6000.3.13f1')
 BCL = os.path.join(UNITY, 'editor', 'Editor', 'Data', 'MonoBleedingEdge', 'lib', 'mono', 'unityaot-linux')
 ENGINE = os.path.join(UNITY, 'android', 'Variations', 'il2cpp', 'Managed')
-GAME = r'D:\SteamLibrary\steamapps\common\MOUSE\MOUSE_Data\Managed'
+GAME = os.path.join(os.environ.get('MOUSE_GAME_DATA') or r'D:\SteamLibrary\steamapps\common\MOUSE\MOUSE_Data', 'Managed')
 
 # Desktop-only types MOUSE's own code references (Services.dll checks for a
 # Switch Pro controller). Compiled with their platform guards forced on so the

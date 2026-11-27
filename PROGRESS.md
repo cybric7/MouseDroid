@@ -1451,7 +1451,11 @@ high after loading screens and comes down over ~2 minutes).
 
 ```bash
 # from D:\Games\MouseDroid, Git Bash, phone on USB (serial RFGL7221FCD)
-bash tools/build_game.sh          # code: assemblies → patches → IL2CPP → libil2cpp.so → APK
+# everything in one command, from the game folder (code and data in parallel, unchanged data skipped;
+# checks the toolchain first; --install also puts APK, data.apk, bundles and sound banks on the phone):
+bash tools/build_pc.sh "D:\SteamLibrary\steamapps\common\MOUSE" [--install] [--code-only|--data-only] [--force-data]
+# or step by step:
+bash tools/build_game.sh          # code: assemblies → patches → IL2CPP → libil2cpp.so → APK (game folder: MOUSE_GAME_DATA)
 bash tools/deploy.sh 50           # data.apk → install → delta push → launch → work/run-N.log, work/shot_s.png
 
 # after changing the shader converter (bump CONVERTER_VERSION in convert.py):
