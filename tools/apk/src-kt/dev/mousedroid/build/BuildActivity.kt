@@ -8,6 +8,7 @@
 package dev.mousedroid.build
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -19,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.mousedroid.launcher.FreeSpace
 import dev.mousedroid.launcher.LauncherLog
 import dev.mousedroid.shell.GameCode
 
@@ -35,6 +37,8 @@ class BuildActivity : Activity() {
     private lateinit var bar: ProgressBar
     private lateinit var button: Button
     private lateinit var revert: Button
+    private lateinit var freeSpace: Button
+    private var asking = false
     private lateinit var log: TextView
     private lateinit var logScroll: ScrollView
     private var shownLines = -1
@@ -126,6 +130,17 @@ class BuildActivity : Activity() {
         }
         root.addView(revert, matchWrap(0f))
 
+        // Once the game is built: the game files and the build's copy of the data can go.
+        freeSpace = Button(this).apply {
+            isAllCaps = false
+            text = "Free up space…"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(accent)
+            background = null
+            setOnClickListener { offerFreeSpace() }
+        }
+        root.addView(freeSpace, matchWrap(0f))
+
         log = label("", 12f, dim).apply {
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
@@ -157,18 +172,65 @@ class BuildActivity : Activity() {
         // (The APK without an engine has no code of its own to go back to.)
         revert.visibility =
             if (installed && !running && GameCode.engineInApk(this)) View.VISIBLE else View.GONE
+        freeSpace.visibility = if (!running && FreeSpace.mayFree(this)) View.VISIBLE else View.GONE
+        // A build that just ended well: offer it once, right away.
+        if (!running && BuildRun.offerFreeSpace) {
+            BuildRun.offerFreeSpace = false
+            offerFreeSpace()
+        }
 
         // A long download must not end because the screen timed out and the phone dozed.
         if (running) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         if (BuildRun.lines.size != shownLines || running) {
-            val joined = BuildRun.lines.joinToString("\n")
-            if (joined != log.text.toString()) {
-                log.text = joined
-                logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
-            }
-            shownLines = BuildRun.lines.size
+            updateLog()
         }
+    }
+
+    /**
+     * Asks whether to delete what the built game no longer needs (launcher/FreeSpace.java): the
+     * Steam download and the build's copy of the data. A folder the player chose is only named.
+     * Measuring walks about 11,000 files, so it happens off the main thread.
+     */
+    private fun offerFreeSpace() {
+        if (asking) return
+        asking = true
+        Thread({
+            val offer = FreeSpace.measure(this)
+            runOnUiThread {
+                asking = false
+                if (offer == null || isFinishing || isDestroyed) return@runOnUiThread
+                val dialog = AlertDialog.Builder(this).setTitle(offer.title()).setMessage(offer.message())
+                if (offer.freeable() > 0) {
+                    dialog.setPositiveButton("Free up ${offer.amount()}") { _, _ -> free() }
+                    dialog.setNegativeButton("Keep them for now", null)
+                } else {
+                    dialog.setPositiveButton("OK", null)
+                }
+                dialog.show()
+            }
+        }, "FreeSpace-measure").apply { isDaemon = true }.start()
+    }
+
+    private fun free() {
+        freeSpace.isEnabled = false
+        Thread({
+            val freed = FreeSpace.free(this)
+            runOnUiThread {
+                freeSpace.isEnabled = true
+                refresh()
+                status.text = "Freed ${FreeSpace.Offer.megabytes(freed)}. Play starts the game as before."
+            }
+        }, "FreeSpace-free").apply { isDaemon = true }.start()
+    }
+
+    private fun updateLog() {
+        val joined = BuildRun.lines.joinToString("\n")
+        if (joined != log.text.toString()) {
+            log.text = joined
+            logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+        }
+        shownLines = BuildRun.lines.size
     }
 }

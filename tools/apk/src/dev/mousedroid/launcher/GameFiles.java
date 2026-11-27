@@ -160,6 +160,13 @@ public final class GameFiles
         catch (Exception e) { return null; }
     }
 
+    /** A folder as the player knows it: "Internal storage/…" rather than /storage/emulated/0/…. */
+    static String shown(File f)
+    {
+        String p = f.getAbsolutePath(), root = android.os.Environment.getExternalStorageDirectory().getAbsolutePath();
+        return p.startsWith(root) ? "Internal storage" + p.substring(root.length()) : p;
+    }
+
     static long sizeOf(File f)
     {
         if (f.isFile()) return f.length();

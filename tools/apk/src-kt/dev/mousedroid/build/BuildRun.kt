@@ -18,6 +18,7 @@ package dev.mousedroid.build
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import dev.mousedroid.launcher.FreeSpace
 import dev.mousedroid.launcher.GameFiles
 import dev.mousedroid.launcher.LauncherLog
 import dev.mousedroid.shell.GameCode
@@ -44,6 +45,8 @@ object BuildRun {
         private set
     /** Called on the main thread whenever any of the above changed. */
     var listener: (() -> Unit)? = null
+    /** Set when a build ends well: the build screen then offers to free what the game no longer needs. */
+    var offerFreeSpace = false
 
     private const val MAX_LINES = 400
     private val main = Handler(Looper.getMainLooper())
@@ -62,6 +65,8 @@ object BuildRun {
             val t0 = System.currentTimeMillis()
             val end = try {
                 stages(app)
+                // The game files are not needed to play from here on (launcher/FreeSpace.java).
+                FreeSpace.recordBuilt(app, GameFiles.current(app))
                 "Done in ${secs(t0)}. Play now starts the game built on this phone."
             } catch (e: CancellationException) {
                 "Stopped. Start again to carry on from here."
@@ -74,6 +79,7 @@ object BuildRun {
                 running = false
                 append(end)
                 step = end; detail = ""; fraction = if (end.startsWith("Done")) 1f else 0f
+                if (end.startsWith("Done")) offerFreeSpace = true
                 listener?.invoke()
             }
         }

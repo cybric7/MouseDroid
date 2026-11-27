@@ -11,10 +11,10 @@ frame generation and optional Steam integration for game files and cloud saves.
   <a href="https://ko-fi.com/cybric"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Cybric on Ko-fi" /></a>
 </p>
 
-> **Work in progress.** The game plays on the test device (Samsung Galaxy Z Fold, Snapdragon,
-> Android 17): menus, gameplay, saves, sound and music all work. Some visuals have not been
-> compared with the PC version yet, and building on the phone from a real Steam download has
-> not been tested end to end. See [Known issues](#known-issues).
+> **Work in progress.** The game plays on the test device (Samsung Galaxy Z Fold, Snapdragon 8
+> Elite Gen 5, Android 17): menus, gameplay, saves, sound and music all work. The whole setup
+> on a clean phone, from the Steam download to the finished build, works there too. Some
+> visuals have not been compared with the PC version yet. See [Known issues](#known-issues).
 
 ## Features
 
@@ -39,7 +39,8 @@ frame generation and optional Steam integration for game files and cloud saves.
 - **Steam integration (optional)**: sign in to download your game files and to sync your
   Steam Cloud saves. PC saves load unchanged.
 - **Compilation on device**: the APK holds no game, no engine and no Wwise. Supply the game
-  files, and the phone builds the game itself (about 40 minutes the first time).
+  files, and the phone builds the game itself (about 45 minutes the first time on a Snapdragon
+  8 Elite Gen 5, see [Build times](#build-times)).
 - **Fully open source and legal**: you supply your own game files, through Steam sign-in or by
   copying them over.
 
@@ -52,11 +53,33 @@ frame generation and optional Steam integration for game files and cloud saves.
    **Choose folder…**.
 3. Press **Build on this phone**. The app fetches what it needs (compiler, .NET, Python and
    Unity's Android player), then builds the game's code and converts its data. This takes
-   about 40 minutes the first time.
+   about 45 minutes the first time on a Snapdragon 8 Elite Gen 5. Keep the build screen open.
 4. Play!
 
-The build needs a few GB of free space on top of the game files (the converted data is about
-8 GB). Saves live in the app's folder, `Android/data/dev.mousedroid/files/Save`.
+The build needs about 20 GB of free space on top of the game files' 10 GB. That covers the
+converted data (about 14 GB with the build's working copy), about 3 GB of code working files,
+and the compiler and Unity's files. After the build you can free about 14 GB of that again (see
+below). Saves live in the app's folder, `Android/data/dev.mousedroid/files/Save`.
+
+### Build times
+
+Measured on 2026-11-27 on a clean phone: a Samsung Galaxy Z Fold with a Snapdragon 8 Elite Gen 5,
+on Wi-Fi.
+
+| Step | Time |
+| --- | --- |
+| Download the game files from Steam (about 10 GB, at 7–8 MB/s) | about 25 min |
+| Fetch the compiler, .NET and Python (first build only) | under 1 min |
+| Fetch Unity's files (a 2.4 GB download, first build only) | about 3 min |
+| Game's code: patch it and convert it to C++ | about 5 min |
+| Game's code: native compile (`libil2cpp.so`) | about 21 min |
+| Game's data: convert `data.unity3d` (5,743 shader programs) | about 6 min |
+| Game's data: convert the 1,255 bundles | about 7.5 min |
+| Game's data: pack `data.apk`, copy the sound banks | about 1.5 min |
+| **Build in total** (after the download, tools already fetched) | **41.5 min** |
+
+The download depends on your connection, and the build on your phone's chip. Steps that are
+already done are skipped, so a build that was stopped carries on from where it was.
 
 ### Supplying the game files yourself
 
@@ -85,7 +108,13 @@ MOUSE/                        <-- pick THIS one
     └── ...
 ```
 
-**Leave the folder where it is.** The app reads the game from there and does not copy it.
+**The folder is only needed for building.** The build makes the game's own Android copies (its
+code, `data.apk`, the bundles and the sound banks), and the game plays from those. Once the
+build is done, the app offers to free the space. It deletes the Steam download and the
+build's working copy of the data (about 14 GB together), but it never deletes a folder you
+chose: delete that one yourself. The launcher's **Game files** card says the same if you keep
+the files to try the game first. You need the game files again only to build again, after an
+update of MOUSE or of this app.
 
 ### Optional: Wwise and frame generation
 
@@ -166,7 +195,8 @@ APK build itself. Run everything from Git Bash on Windows. For the development l
 - The first launch after installing a new APK can hang on a black screen. Close the app and
   start it again.
 - The on-phone build hasn't been tested end to end from a real Steam download yet.
-- Tested on one device only (Samsung Galaxy Z Fold). Reports from other phones are welcome.
+- Tested on one device only (Samsung Galaxy Z Fold, Snapdragon 8 Elite Gen 5). Reports from
+  other phones are welcome.
 
 ## Support the project
 

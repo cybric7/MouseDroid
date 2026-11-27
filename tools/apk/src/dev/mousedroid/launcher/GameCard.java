@@ -3,7 +3,6 @@ package dev.mousedroid.launcher;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.WindowManager;
@@ -84,8 +83,28 @@ final class GameCard
         if (current != null)
         {
             boolean own = current.equals(chosen);
-            state.setText("Ready" + size(current));
-            detail.setText((own ? "In the folder you chose: " : "Downloaded from Steam: ") + shown(current));
+            String where = (own ? "In the folder you chose: " : "Downloaded from Steam: ") + shown(current);
+            if (FreeSpace.notNeeded(activity, current))
+            {
+                // Built from these files: say that they can go, for whoever kept them to try the game first.
+                state.setText("Ready" + size(current) + ", not needed to play");
+                String amount = sizeCache >= 0 && current.equals(sizeOf) ? SteamDepot.megabytes(sizeCache) : null;
+                File img = FreeSpace.image(activity);
+                String hint = own
+                    ? "The game is built and plays without this folder. Delete it with a file manager to free "
+                        + (amount != null ? amount : "its space") + "."
+                    : "The game is built and plays without these files. Delete frees "
+                        + (amount != null ? amount : "their space")
+                        + (img.isFile() ? ", and the build's " + SteamDepot.megabytes(img.length()) + " working copy of the data with them" : "")
+                        + ".";
+                detail.setText(where + "\n" + hint + " Keep " + (own ? "it" : "them")
+                    + " to build again after an update of MOUSE or of this app.");
+            }
+            else
+            {
+                state.setText("Ready" + size(current));
+                detail.setText(where);
+            }
         }
         else if (chosen != null)
         {
@@ -96,6 +115,12 @@ final class GameCard
         {
             state.setText("The download is not finished");
             detail.setText("Download from Steam carries on where it stopped.");
+        }
+        else if (FreeSpace.builtFrom(activity) != null)
+        {
+            state.setText("Not on this phone, not needed to play");
+            detail.setText("The game is built. Get the game files again only to build again, after an update"
+                + " of MOUSE or of this app.");
         }
         else
         {
@@ -112,11 +137,7 @@ final class GameCard
         Ui.enable(delete, chosen != null || partial || GameFiles.downloaded(activity));
     }
 
-    private static String shown(File f)
-    {
-        String p = f.getAbsolutePath(), root = Environment.getExternalStorageDirectory().getAbsolutePath();
-        return p.startsWith(root) ? "Internal storage" + p.substring(root.length()) : p;
-    }
+    private static String shown(File f) { return GameFiles.shown(f); }
 
     /** " (9.70 GB)", measured once per folder off the main thread (11,000 files). */
     private String size(File dir)
@@ -289,8 +310,15 @@ final class GameCard
                 .setNegativeButton("Cancel", null).show();
             return;
         }
+        // Built from the download: the game plays without it, and the build's working copy of the
+        // data goes with it (FreeSpace). Otherwise only the download goes.
+        final boolean built = FreeSpace.notNeeded(activity, GameFiles.downloadDir(activity));
         new AlertDialog.Builder(activity).setTitle("Delete the downloaded game files?")
-            .setMessage("Frees the space the Steam download takes on this phone. Saves are not touched.")
+            .setMessage(built
+                ? "The game is built and plays without them. This frees the space the Steam download takes, and the"
+                    + " build's working copy of the game's data with it. You need the game files again only to build"
+                    + " again, after an update of MOUSE or of this app. Saves are not touched."
+                : "Frees the space the Steam download takes on this phone. Saves are not touched.")
             .setPositiveButton("Delete", (d, w) ->
             {
                 state.setText("Deleting…");
@@ -298,7 +326,8 @@ final class GameCard
                 Ui.enable(delete, false);
                 Thread t = new Thread(() ->
                 {
-                    GameFiles.deleteTree(GameFiles.downloadDir(activity));
+                    if (built) FreeSpace.free(activity);
+                    else GameFiles.deleteTree(GameFiles.downloadDir(activity));
                     main.post(() -> { LauncherLog.log("Downloaded game files deleted"); sizeOf = null; refresh(); });
                 }, "GameFiles-delete");
                 t.setDaemon(true);

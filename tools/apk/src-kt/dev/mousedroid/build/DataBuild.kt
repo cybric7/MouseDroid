@@ -134,8 +134,9 @@ object DataBuild {
         val i = imageStamp(tools, File(data, "data.unity3d"))
         val b = bundlesStamp(tools, File(data, BUNDLES))
         val apk = dataApk(context)
-        return image(root).isFile && read(note(image(root))) == i &&
-            read(File(bundlesDir(context), ".from")) == b &&
+        // Not the converted image: data.apk's note names the image it was packed from, and the
+        // image itself may have been deleted to free space (launcher/FreeSpace.java).
+        return read(File(bundlesDir(context), ".from")) == b &&
             apk.isFile && read(note(apk)) == apkStamp(i, b, apk) &&
             audioCurrent(File(data, "StreamingAssets/Audio"), audioDir(context))
     }
@@ -194,8 +195,14 @@ object DataBuild {
         // 1. data.unity3d: every file stamped Android, every shader converted to Vulkan.
         val img = image(root)
         val imgStamp = imageStamp(sig, sourceImage)
+        // Packed already, with bundles that are still current: data.apk holds the image, so one
+        // deleted to free space (launcher/FreeSpace.java) need not be converted again.
+        val packed = dataApk(context).let { it.isFile && read(note(it)) == apkStamp(imgStamp, bundlesStamp(sig, sourceBundles), it) } &&
+            read(File(bundlesDir(context), ".from")) == bundlesStamp(sig, sourceBundles)
         if (img.isFile && read(note(img)) == imgStamp) {
             log("Game data: data.unity3d already converted")
+        } else if (packed) {
+            log("Game data: data.unity3d already converted and packed into data.apk")
         } else {
             val t0 = System.currentTimeMillis()
             needSpace(img.parentFile ?: root, sourceImage.length() + (256L shl 20), "the converted data.unity3d")
