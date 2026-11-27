@@ -12,9 +12,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
@@ -31,7 +33,9 @@ import java.util.TreeSet;
  * phone and cloud agreed (the "base"). A side whose content differs from the base has changed.
  * Only one side changed -> copy it over (or delete, if that side deleted it). Both changed ->
  * conflict, the user picks a side for the whole set (slots and profile belong together).
- * Steam reports each cloud file's SHA-1, so nothing is downloaded just to compare.
+ * The cloud side's content is Steam's SHA-1 when it reports one. For MOUSE it reports none, so a
+ * cloud file is known by the timestamp recorded with the base; a file whose timestamp is new is
+ * downloaded once and compared by content (saves are small).
  *
  * Anything on the phone that is about to be overwritten or deleted is first copied to
  * <ext files>/SaveBackups/<time>/ (the newest 10 are kept).
@@ -136,6 +140,7 @@ final class CloudSync
                 if (f.isFile() && f.getName().endsWith(".rsf") && !f.getName().startsWith(".")) locals.put(f.getName(), f);
 
         Manifest base = Manifest.load(context, account);
+        boolean baseChanged = false;
         TreeSet<String> names = new TreeSet<>(remote.keySet());
         names.addAll(locals.keySet());
         for (String n : names)
@@ -146,11 +151,25 @@ final class CloudSync
             Item it = new Item(n, lf != null ? lf : new File(dir, n), cf, L);
             String C = cf == null ? null : cloudId(cf, base);
             String M = base.sha(n);
+            if (C != null && C.startsWith("time:") && L != null)
+            {
+                // Steam sent no SHA-1 and this is not a timestamp we recorded: read the file itself
+                // (saves are a few hundred KB) rather than call it changed. When it matches a side
+                // we know, its timestamp is recorded so the next sync need not read it again.
+                try
+                {
+                    String real = SteamCloud.hex(SteamCloud.sha1(cloud.download(APP_ID, cf.path)));
+                    if (real.equals(L) || real.equals(M)) { base.put(n, real, cf.timestamp); baseChanged = true; }
+                    C = real;
+                }
+                catch (Exception e) { LauncherLog.log("  could not read " + n + " from the cloud to compare it", e); }
+            }
             it.action = decide(mode, L, C, M);
             plan.items.add(it);
             if (it.action != Action.NONE)
                 LauncherLog.log("  " + n + ": " + it.action + " (phone " + shortSha(L) + ", cloud " + shortSha(C) + ", last sync " + shortSha(M) + ")");
         }
+        if (baseChanged) base.save();
         LauncherLog.log("Plan: " + plan.summary());
         return plan;
     }
@@ -196,6 +215,7 @@ final class CloudSync
 
         Manifest base = Manifest.load(context, account);
         int failed = 0;
+        Set<String> uploaded = new HashSet<>();
         for (Item it : plan.items)
         {
             try
@@ -224,9 +244,11 @@ final class CloudSync
                         byte[] data = Files.readAllBytes(it.local.toPath());
                         long ts = Math.max(1, it.local.lastModified() / 1000L);
                         String path = it.cloud != null ? it.cloud.path : plan.prefix + it.name;
-                        cloud.upload(APP_ID, path, data, ts);
+                        boolean sent = cloud.upload(APP_ID, path, data, ts);
                         base.put(it.name, SteamCloud.hex(SteamCloud.sha1(data)), -1);
-                        LauncherLog.log("  uploaded " + it.name + " (" + data.length + " bytes)");
+                        uploaded.add(it.name);
+                        LauncherLog.log(sent ? "  uploaded " + it.name + " (" + data.length + " bytes)"
+                                             : "  " + it.name + ": already in the cloud, identical");
                         break;
                     }
                     case DELETE_CLOUD:
@@ -250,15 +272,18 @@ final class CloudSync
             }
         }
         // Uploaded files: Steam stamps them itself; remember its timestamps (used only when Steam
-        // reports no SHA-1 for a file).
-        if (!plan.with(Action.UPLOAD).isEmpty())
+        // reports no SHA-1 for a file). Steam sends no SHA-1 for MOUSE's saves at all, so a file
+        // uploaded in this run is matched by name: what the cloud holds under it is what we sent.
+        if (!uploaded.isEmpty())
         {
             try
             {
                 for (SteamCloud.CloudFile f : cloud.list(APP_ID))
                 {
                     String n = f.path.substring(f.path.lastIndexOf('/') + 1);
-                    if (base.sha(n) != null && base.sha(n).equals(f.sha)) base.put(n, f.sha, f.timestamp);
+                    String sha = base.sha(n);
+                    if (sha == null || !uploaded.contains(n)) continue;
+                    if (f.sha.isEmpty() || sha.equals(f.sha)) base.put(n, sha, f.timestamp);
                 }
             }
             catch (Exception e) { LauncherLog.log("(could not re-read cloud timestamps)", e); }

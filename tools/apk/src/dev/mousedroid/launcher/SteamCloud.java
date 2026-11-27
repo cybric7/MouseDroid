@@ -105,7 +105,8 @@ final class SteamCloud
         return data;
     }
 
-    void upload(int appId, String path, byte[] data, long timestamp) throws Exception
+    /** Returns false if the cloud already held exactly this file, so nothing was sent. */
+    boolean upload(int appId, String path, byte[] data, long timestamp) throws Exception
     {
         byte[] sha = sha1(data);
         byte[] body = zip(data);
@@ -117,6 +118,9 @@ final class SteamCloud
                 .setFileSha(ByteString.copyFrom(sha)).setTimeStamp(timestamp)
                 .setCanEncrypt(false).setIsSharedFile(false).build())
             .toFuture().get(30, TimeUnit.SECONDS);
+        // DuplicateRequest: the cloud already has this name with this SHA-1 (seen with a phone save
+        // identical to the PC's). No upload was started, so there is no lease to commit either.
+        if (begin.getResult() == EResult.DuplicateRequest) return false;
         check(begin.getResult(), "start uploading " + path);
         // The commit must happen whatever the transfers do: Steam holds a lease on the name until it
         // does, and refuses new uploads of the file (TooManyPending) meanwhile.
@@ -159,6 +163,7 @@ final class SteamCloud
             }
             catch (Exception e) { LauncherLog.log("Cloud commit failed for " + path, e); }
         }
+        return true;
     }
 
     void delete(int appId, String path) throws Exception
