@@ -194,12 +194,27 @@ The licences of the third-party components built into the APK ship inside it, in
 
 ## Credits
 
-- [SilksongAndroid](https://github.com/jakobkhansen/SilksongAndroid) by jakobkhansen: the
-  approach this port follows (on-device IL2CPP build, Steam integration, launcher), and the
-  on-screen controls and foldable code it builds on.
-- Bloodframe (Lossless Scaling frame generation on Android, MIT, based on lsfg-vk).
-- [JavaSteam](https://github.com/Longi94/JavaSteam): Steam sign-in, downloads and cloud saves.
-- HLSLcc, glslang and lz4: shader conversion and data compression.
-- libogg, libvorbis, aoTuV, libopus, vgmstream and ww2ogg: the built-in sound engine's decoders.
+- [SilksongAndroid](https://github.com/jakobkhansen/SilksongAndroid) by jakobkhansen (MIT):
+  the approach this port follows (no game in the APK, the game built on the phone). The
+  on-phone build (Mono builder, IL2CPP conversion, native compile, package compiler) is ported
+  from its Kotlin launcher.
+- [Bloodborne-Android](https://github.com/ducvd89/Bloodborne-Android) by Cid (ducvd89): the
+  model for the Steam downloads and the frame generation setup.
+- [Bloodframe](https://github.com/ducvd89/bloodframe) by Cid (ducvd89) (MIT): Lossless
+  Scaling frame generation on Android. It is based on lsfg-vk by PancakeTAS, via
+  [lsfg-vk-android](https://github.com/Ragnarok93/lsfg-vk-android) by Ragnarok93, and links
+  [pe-parse](https://github.com/trailofbits/pe-parse) and [volk](https://github.com/zeux/volk).
+- [JavaSteam](https://github.com/Longi94/JavaSteam): Steam sign-in, downloads and cloud saves,
+  with zstd-jni, ZXing (QR sign-in), ktor, protobuf and BouncyCastle.
+- Shader conversion: [HLSLcc](https://github.com/Unity-Technologies/HLSLcc),
+  [glslang](https://github.com/KhronosGroup/glslang), and a Python port of
+  [SMOL-V](https://github.com/aras-p/smol-v) by Aras Pranckevičius.
+  [lz4](https://github.com/lz4/lz4) for the game data.
+- Built-in sound engine: libogg, libvorbis and libopus (Xiph.org), with the
+  [aoTuV](https://github.com/AO-Yumi/vorbis_aotuv) codebooks. The Wwise Vorbis setup rebuild
+  (from [ww2ogg](https://github.com/hcs64/ww2ogg), via vgmstream) and the PTADPCM table are
+  ported from [vgmstream](https://github.com/vgmstream/vgmstream).
 - [UnityPy](https://github.com/K0lb3/UnityPy) and [Mono.Cecil](https://github.com/jbevain/cecil):
   data and code patching.
+- The on-phone build runs [Termux](https://termux.dev)'s clang and Python packages, Microsoft's
+  Mono runtime for Android, and Google's d8.
