@@ -92,6 +92,10 @@ final class SteamDepot
         SteamApps apps = steam.getHandler(SteamApps.class);
         SteamContent content = steam.getHandler(SteamContent.class);
         CoroutineScope scope = CoroutineScopeKt.CoroutineScope(Dispatchers.getIO());
+        // One CDN client for every depot: its close() shuts down the SteamClient's shared OkHttp
+        // dispatcher, so a client per depot left the next depot with "executor rejected"
+        // (Lossless Scaling has several Windows depots).
+        Client cdn = new Client(steam);
         try
         {
             listener.status("Asking Steam about the files…");
@@ -113,6 +117,14 @@ final class SteamDepot
                 long manifest = pub.get("gid").asLong(0L);
                 if (manifest == 0) manifest = pub.asLong(0L);
                 String os = depot.get("config").get("oslist").asString();
+                StringBuilder config = new StringBuilder();
+                for (KeyValue c : depot.get("config").getChildren())
+                    config.append(' ').append(c.getName()).append('=').append(c.getValue());
+                LauncherLog.log("Steam depot " + id + ": manifest " + manifest + config);
+                // Steam China's copy (Lossless Scaling: depot 993092, an older Lossless.dll) would
+                // otherwise overwrite the global one it shares its file names with.
+                String realm = depot.get("config").get("realm").asString();
+                if (realm != null && !realm.isEmpty() && !realm.equals("steamglobal")) continue;
                 if (manifest != 0 && (os == null || os.isEmpty() || os.contains("windows")))
                     depots.add(new long[] { id, manifest });
             }
@@ -132,29 +144,27 @@ final class SteamDepot
                 if (servers.isEmpty()) throw new IOException("Steam named no content servers.");
                 Long code = FutureKt.asCompletableFuture(
                     content.getManifestRequestCode(depotId, app, manifestId, "public", null, scope)).get(TIMEOUT, TimeUnit.SECONDS);
-                try (Client cdn = new Client(steam))
+                DepotManifest manifest = null;
+                Exception last = null;
+                for (int i = 0; i < Math.min(servers.size(), TRIES) && manifest == null; i++)
                 {
-                    DepotManifest manifest = null;
-                    Exception last = null;
-                    for (int i = 0; i < Math.min(servers.size(), TRIES) && manifest == null; i++)
+                    check(listener);
+                    try
                     {
-                        check(listener);
-                        try
-                        {
-                            manifest = cdn.downloadManifestFuture(depotId, manifestId, code == null ? 0L : code,
-                                servers.get(i), key.getDepotKey()).get(TIMEOUT, TimeUnit.SECONDS);
-                        }
-                        catch (Exception e) { last = e; }
+                        manifest = cdn.downloadManifestFuture(depotId, manifestId, code == null ? 0L : code,
+                            servers.get(i), key.getDepotKey()).get(TIMEOUT, TimeUnit.SECONDS);
                     }
-                    if (manifest == null) throw last != null ? last : new IOException("No manifest");
-                    files += fetch(cdn, depotId, key.getDepotKey(), servers, manifest, filter, dir, listener);
+                    catch (Exception e) { last = e; }
                 }
+                if (manifest == null) throw last != null ? last : new IOException("No manifest");
+                files += fetch(cdn, depotId, key.getDepotKey(), servers, manifest, filter, dir, listener);
             }
             if (!owned) throw new NotOwnedException("This Steam account does not own it.");
             return files;
         }
         finally
         {
+            cdn.close();
             CoroutineScopeKt.cancel(scope, null);
         }
     }
@@ -215,6 +225,8 @@ final class SteamDepot
             if (name.contains("../") || name.startsWith("/")) continue; // never outside dir
             if (isDirectory(f)) { new File(dir, name).mkdirs(); continue; }
             if (!filter.wants(name)) continue;
+            if (wanted.size() < 5) // which depot a single-file pick (Lossless.dll) comes from
+                LauncherLog.log("Steam depot " + depotId + ": " + name + " (" + f.getTotalSize() + " bytes)");
             wanted.add(f);
             total += f.getTotalSize();
         }

@@ -1436,6 +1436,24 @@ tested the first version, see Rumble below.
   connected, rumble on the controller only; connect or disconnect a controller mid-game
   (logcat tag MouseDroid: `rumble: now on the controller` / `the phone`).
 
+## 2026-11-28: "Get from Steam" for Lossless.dll fixed
+
+Reproduced on a OnePlus Pad 3 (Android 16, NO_GAME APK, signed in): the download failed after a
+few seconds with "executor rejected". Two bugs in `launcher/SteamDepot.java`, both only hit by
+apps with more than one Windows depot (the game download asks for one depot, so it was fine):
+
+- A JavaSteam CDN `Client` was opened and closed per depot. `Client.close()` shuts down the
+  dispatcher of the OkHttp client it shares with the `SteamClient`, so the next depot's manifest
+  request was refused ("executor rejected" is OkHttp's message). Now one `Client` per download.
+- Lossless Scaling (993090) has depot 993091 (`realm=steamglobal`, Lossless.dll 7,521,280 bytes)
+  and 993092 (`realm=steamchina`, an older 5,435,904-byte Lossless.dll). The China one came
+  second and overwrote the right file. Depots with a realm other than `steamglobal` are skipped.
+  (228989/229007 are Steam's redistributable depots with no public manifest; skipped as before.)
+
+The launcher log now lists each depot's config and which depot a single-file pick came from.
+Checked on the Pad 3: Lossless.dll downloads in about 3 s, and its SHA-1 (df6f6066…) is the
+same as the PC's Steam copy.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.
