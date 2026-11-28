@@ -17,13 +17,6 @@ frame generation and optional Steam integration for game files and cloud saves.
 > works too. Some visuals have not been compared with the PC version yet. See
 > [Known issues](#known-issues).
 
-## Gameplay
-
-Half-folded on a Samsung Galaxy Z Fold: the game on the top half, the on-screen controls on the
-bottom half.
-
-https://github.com/user-attachments/assets/1e349dbc-7f2a-48dc-a7a0-735ed31933a8
-
 ## Features
 
 - **Runs the PC game on Android**: MOUSE only ships for Windows with Direct3D 11 shaders. The
