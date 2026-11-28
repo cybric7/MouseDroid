@@ -11,10 +11,18 @@ frame generation and optional Steam integration for game files and cloud saves.
   <a href="https://donatello.to/Cybric"><img src="https://img.shields.io/badge/Donatello-Support%20Cybric-F5A623?style=for-the-badge" alt="Support Cybric on Donatello" /></a>
 </p>
 
-> **Work in progress.** The game plays on the test device (Samsung Galaxy Z Fold, Snapdragon 8
-> Elite Gen 5, Android 17): menus, gameplay, saves, sound and music all work. The whole setup
-> on a clean phone, from the Steam download to the finished build, works there too. Some
-> visuals have not been compared with the PC version yet. See [Known issues](#known-issues).
+> **Work in progress.** The game plays on the test devices (Samsung Galaxy Z Fold, Snapdragon 8
+> Elite Gen 5, Android 17; OnePlus Pad 3, Android 16): menus, gameplay, saves, sound and music
+> all work. The whole setup on a clean phone, from the Steam download to the finished build,
+> works too. Some visuals have not been compared with the PC version yet. See
+> [Known issues](#known-issues).
+
+## Gameplay
+
+Half-folded on a Samsung Galaxy Z Fold: the game on the top half, the on-screen controls on the
+bottom half.
+
+https://github.com/user-attachments/assets/1e349dbc-7f2a-48dc-a7a0-735ed31933a8
 
 ## Features
 
@@ -189,14 +197,17 @@ APK build itself. Run everything from Git Bash on Windows. For the development l
 
 ## Known issues
 
-- Volumetric lighting, rain and the procedural sky run, but haven't been compared with the PC
-  version yet.
+- Volumetric lighting and the procedural sky run, but haven't been compared with the PC
+  version yet. Rain hasn't been seen in game yet.
 - The calibration and settings preview panes are black.
 - The first launch after installing a new APK can hang on a black screen. Close the app and
   start it again.
-- The on-phone build hasn't been tested end to end from a real Steam download yet.
-- Tested on one device only (Samsung Galaxy Z Fold, Snapdragon 8 Elite Gen 5). Reports from
-  other phones are welcome.
+- The game runs the GPU hot: on High at full resolution, a OnePlus Pad 3 reached over 100 °C.
+  Automatic heat control (on by default, on the launcher's **Render scale & heat** card) lowers
+  the render scale when the GPU gets too hot. A lower render scale with FSR, or a Frame Rate
+  Limit, keeps it cooler.
+- Tested on two devices only (Samsung Galaxy Z Fold, Snapdragon 8 Elite Gen 5; OnePlus Pad 3).
+  Reports from other phones are welcome.
 
 ## Support the project
 
