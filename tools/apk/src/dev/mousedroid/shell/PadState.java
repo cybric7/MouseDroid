@@ -27,6 +27,11 @@ import java.nio.ByteOrder;
 //   48  int    written by the game: its frame number (Time.frameCount), so the
 //              controls redraw no faster than the game does (TouchControlsView);
 //              0 until the game's first frame
+//   52  float  render scale chosen in the launcher, 0.5..1 (HeatControl); 0 = leave
+//              the game's own (tools/compat/RenderScale.cs)
+//   56  int    bit 0: FSR 1 upscaling while the render scale is below 1
+//   60  float  heat factor, 0.5..1: HeatControl lowers it while the GPU is hot, and
+//              the render scale is multiplied by it (1 = no heat control)
 //
 // Written from the UI thread only, read from Unity's.
 public final class PadState
@@ -36,7 +41,7 @@ public final class PadState
         LEFT_SHOULDER = 10, RIGHT_SHOULDER = 11, START = 12, SELECT = 13,
         LEFT_TRIGGER = 14, RIGHT_TRIGGER = 15;
 
-    private static final ByteBuffer buf = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder());
+    private static final ByteBuffer buf = ByteBuffer.allocateDirect(128).order(ByteOrder.nativeOrder());
     // Two controls can share a button: it stays down until both are let go.
     private static final int[] held = new int[16];
     private static double lookX, lookY;
@@ -83,6 +88,17 @@ public final class PadState
         buf.putInt(40, width);
         buf.putInt(44, height);
     }
+
+    /** The launcher's render settings (HeatControl.start); scale 0 leaves the game's own. */
+    static void render(float scale, boolean fsr)
+    {
+        buf.putFloat(52, scale);
+        buf.putInt(56, fsr ? 1 : 0);
+        buf.putFloat(60, 1f);
+    }
+
+    /** Written by HeatControl's thread: the render scale is multiplied by this. */
+    static void heat(float factor) { buf.putFloat(60, factor); }
 
     static void sensitivity(float degreesPerPixel) { buf.putFloat(28, degreesPerPixel); }
 

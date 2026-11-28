@@ -1454,6 +1454,38 @@ The launcher log now lists each depot's config and which depot a single-file pic
 Checked on the Pad 3: Lossless.dll downloads in about 3 s, and its SHA-1 (df6f6066…) is the
 same as the PC's Steam copy.
 
+## 2026-11-28: render scale, FSR 1 and automatic heat control
+
+The user saw 100+ °C GPU on the OnePlus Pad 3 (High, Resolution 2714x1920). Measured with
+`tools/urp.sh` at one spot (limit 40 fps, display 60 Hz): GPU sensors (`gpuss-*`) 103-105 °C at
+31 fps; render scale 0.7 -> ~80 °C, 40 fps; volumetric lighting off at scale 1 -> ~84 °C, 40 fps;
+volumetric quality Low -> still 104 °C. Android's HAL calls the GPU severe at 105 °C (shutdown 125).
+
+New launcher card "Render scale & heat" (`launcher/RenderCard.java`): render scale 50-100 %
+(no 95: URP draws anything within 5 % of 1 at 1), FSR 1 upscaling, automatic heat control.
+Defaults 100 %, FSR off, heat control on. Read when the game starts.
+
+- `shell/HeatControl.java` puts the settings into PadState (offsets 52-63, buffer now 128 bytes)
+  and runs a thread: every 2 s the hottest `/sys/class/thermal/*` zone whose type starts with
+  `gpu` (readable by the app on the Pad); >= 95 °C lowers a heat factor by 0.05 (every 4 s),
+  >= 100 °C by 0.1 every tick, <= 85 °C for 15 s raises it again; never below scale 0.5. No
+  sensors -> `PowerManager.getThermalHeadroom(10)` (0.9 / 1.0 / 0.75). Logcat tag `MouseHeat`.
+- `tools/compat/RenderScale.cs` (every frame from DiagBehaviour): renderScale = game's own x
+  launcher x heat; a value the game sets is taken as the new base. URP's upscalingFilter = FSR
+  only while the scale is below 1 (at 1 URP would still run the EASU pass).
+- The PC build stripped Scaling Setup's `_GAMMA_20` and FinalPost's `_RCAS` variants. EASU's
+  converted program ends by squaring the colour (gamma 2.0 -> linear), so with no encode before it
+  the picture came out far too dark. `convert.py` now has `SHADER_FIXES` (same form as the debug
+  overrides, keyed by shader name, so only that shader's programs get new keys) that drops the
+  square: EASU runs on linear colour. No RCAS sharpening pass. After this, data must be rebuilt
+  (PC: build_pc.sh --data-only, only globalgamemanagers changes; phone: its data stage reruns).
+- Checked on the Pad 3: the card, settings reaching the game, heat steps applied live (1.0 ->
+  0.55 with FSR selected), FSR brightness same as native, edges visibly crisper than Linear at
+  0.65. A 90/80 °C band was tried first: a heat-soaked tablet sits at 86-89 °C even at 0.55 /
+  40 fps, so it slid to the floor and never came back; hence 95/85.
+- `urp.sh` info shows upscalingFilter and FSR sharpness. Note `urp.sh "scale=x"` now becomes the
+  base that launcher and heat multiply.
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.

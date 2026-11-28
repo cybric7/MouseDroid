@@ -91,7 +91,20 @@ CONVERTER_VERSION = 10
 # "before_return": <GLSL inserted before every return in main()>}]. Their hash is
 # part of every program key, so editing them reconverts and removing them restores.
 _OVR_PATH = os.path.join(HERE, 'debug_overrides.json')
-DEBUG_OVERRIDES = json.load(open(_OVR_PATH)) if os.path.exists(_OVR_PATH) else []
+
+# Lasting fixes, in the same form, each for one shader (so only its programs get a new key).
+#
+# FSR 1 (URP's upscaling filter, chosen by tools/compat/RenderScale.cs): URP converts the image to
+# gamma 2.0 in Scaling Setup (_GAMMA_20), EASU upscales it and converts back (its last line
+# squares the colour). The PC build stripped Scaling Setup's _GAMMA_20 variant, so the image
+# arrives linear, gets squared anyway and comes out far too dark. Without the square, EASU runs
+# on linear colour from end to end.
+SHADER_FIXES = [
+    {"shader": "Hidden/Universal Render Pipeline/Edge Adaptive Spatial Upsampling", "stage": "frag",
+     "match": "SV_Target0.xyz = u_xlat0.xyz * u_xlat0.xyz;",
+     "replace": ["SV_Target0.xyz = u_xlat0.xyz * u_xlat0.xyz;", "SV_Target0.xyz = u_xlat0.xyz;"]},
+]
+DEBUG_OVERRIDES = SHADER_FIXES + (json.load(open(_OVR_PATH)) if os.path.exists(_OVR_PATH) else [])
 
 
 def apply_overrides(src, stage, shader=None):

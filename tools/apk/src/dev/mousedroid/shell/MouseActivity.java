@@ -76,6 +76,8 @@ public class MouseActivity extends PlayerBase
         stageCode();
         // Lossless Scaling frame generation, when the launcher has it on (before the engine loads).
         FrameGen.start(this);
+        // The launcher's render scale, FSR and heat control (PadState, tools/compat/RenderScale.cs).
+        HeatControl.start(this);
         super.onCreate(savedInstanceState);
         fullScreen();
         // Unity's player shows the status bar again by itself (it hides only the navigation
@@ -379,6 +381,7 @@ public class MouseActivity extends PlayerBase
     {
         if (tabletop != null) tabletop.onDestroy();
         if (rumble != null) rumble.stop();
+        HeatControl.stop();
         super.onDestroy();
     }
 

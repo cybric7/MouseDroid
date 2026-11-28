@@ -62,7 +62,7 @@ namespace MouseDroid
                 catch (System.Exception e) { sb.AppendLine(tok + ": " + e.Message); }
             }
             sb.AppendLine("asset " + asset.name + " (" + t.Name + "), quality level " + QualitySettings.GetQualityLevel() + " '" + QualitySettings.names[QualitySettings.GetQualityLevel()] + "'");
-            foreach (var p in new[] { "volumetricLightingEnabled", "volumetricLightingQualityMode", "volumetricFogEnabled", "volumetricAdditionalLightsEnabled", "debugTiledVolumetricLighting", "renderScale", "msaaSampleCount", "supportsHDR", "shadowDistance", "maxAdditionalLightsCount" })
+            foreach (var p in new[] { "volumetricLightingEnabled", "volumetricLightingQualityMode", "volumetricFogEnabled", "volumetricAdditionalLightsEnabled", "debugTiledVolumetricLighting", "renderScale", "upscalingFilter", "fsrOverrideSharpness", "fsrSharpness", "msaaSampleCount", "supportsHDR", "shadowDistance", "maxAdditionalLightsCount" })
             {
                 var pi = t.GetProperty(p, All);
                 if (pi != null) sb.AppendLine("  " + p + " = " + pi.GetValue(asset));

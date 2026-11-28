@@ -38,6 +38,7 @@ namespace MouseDroid
         void Update()
         {
             UiFit.Check();
+            RenderScale.Tick();
             if (Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + 1f;
             TouchUi.Check();

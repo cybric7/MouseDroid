@@ -221,6 +221,10 @@ public class LauncherActivity extends Activity
         sound = new WwiseCard(this, REQ_WWISE_FOLDER, REQ_WWISE_ACCESS);
         root.addView(sound.build(), Ui.matchWrap(this, SECTION_GAP));
 
+        // Render scale, FSR 1 upscaling and automatic heat control. Read by the game when it
+        // starts (shell/HeatControl).
+        root.addView(new RenderCard(this, prefs).build(), Ui.matchWrap(this, SECTION_GAP));
+
         // Lossless Scaling frame generation, on the player's own Lossless.dll. Read by the game
         // when it starts (shell/FrameGen).
         frameGen = new FrameGenCard(this, prefs, REQ_LOSSLESS_DLL, steamHost);
