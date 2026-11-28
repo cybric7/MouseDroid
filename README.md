@@ -8,7 +8,7 @@ frame generation and optional Steam integration for game files and cloud saves.
 </p>
 
 <p align="center">
-  <a href="https://ko-fi.com/cybric"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Cybric on Ko-fi" /></a>
+  <a href="https://donatello.to/Cybric"><img src="https://img.shields.io/badge/Donatello-Support%20Cybric-F5A623?style=for-the-badge" alt="Support Cybric on Donatello" /></a>
 </p>
 
 > **Work in progress.** The game plays on the test device (Samsung Galaxy Z Fold, Snapdragon 8
@@ -201,9 +201,9 @@ APK build itself. Run everything from Git Bash on Windows. For the development l
 ## Support the project
 
 If you enjoy the port and want to support its development, you can buy Cybric a coffee on
-[Ko-fi](https://ko-fi.com/cybric):
+[Donatello](https://donatello.to/Cybric):
 
-<a href="https://ko-fi.com/cybric"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Cybric on Ko-fi" /></a>
+<a href="https://donatello.to/Cybric"><img src="https://img.shields.io/badge/Donatello-Support%20Cybric-F5A623?style=for-the-badge" alt="Support Cybric on Donatello" /></a>
 
 ## AI assistance
 
