@@ -64,6 +64,8 @@ public class MouseActivity extends PlayerBase
     private boolean resumed;
     private TabletopMode tabletop;
     private ControllerRumble rumble;
+    // The launcher's "Gyro aiming" (null when off or there is no gyroscope).
+    private GyroAim gyro;
     // Half folded upright (see TabletopMode): the orientation the engine asked
     // for is kept here and given back when the device is opened flat.
     private boolean upright;
@@ -102,6 +104,7 @@ public class MouseActivity extends PlayerBase
             addTabletop();
         rumble = new ControllerRumble(this);
         rumble.start();
+        gyro = GyroAim.create(this);
     }
 
     private android.os.Vibrator rumbleTarget;
@@ -363,6 +366,7 @@ public class MouseActivity extends PlayerBase
         super.onResume();
         fullScreen();
         if (tabletop != null) tabletop.onResume();
+        if (gyro != null) gyro.onResume();
     }
 
     @Override protected void onPause()
@@ -374,6 +378,7 @@ public class MouseActivity extends PlayerBase
         resumed = false;
         if (controls != null) controls.releaseAll();
         if (tabletop != null) tabletop.onPause();
+        if (gyro != null) gyro.onPause();
         super.onPause();
     }
 

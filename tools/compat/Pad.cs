@@ -10,6 +10,7 @@
 //     through PlayerRotationBehaviour.ApplyGyro (an empty method the patcher points
 //     here). A thumb dragged across glass is a position, not a stick deflection, and
 //     pushing it through the right stick's response curves makes it feel wrong.
+//     Gyro aiming (shell/GyroAim.java) arrives already in degrees and takes the same way.
 //
 // The shell has to know whether the game is being played or showing a menu: a touch on
 // empty screen turns the view in one and belongs to the menu in the other. The cursor
@@ -32,6 +33,7 @@ namespace MouseDroid
         static Gamepad _pad;
         static GamepadState _sent;
         static int _lookX, _lookY;
+        static int _gyroX, _gyroY;     // gyro turn, 1/4096 degree, as last read
         static Vector2 _look;          // degrees waiting for the game to take them
         static int _lookFrame = -100;  // the frame the game last took them
         static bool _locked, _menu;
@@ -63,6 +65,7 @@ namespace MouseDroid
             {
                 if (Buffer() == null) throw new Exception("no buffer address");
                 _lookX = _buf[5]; _lookY = _buf[6];
+                _gyroX = _buf[16]; _gyroY = _buf[17];
                 _presses = (uint)_buf[9];
                 InputSystem.onBeforeUpdate += Tick;
                 Debug.LogWarning("[MouseDroid] pad: on-screen controls connected");
@@ -101,6 +104,14 @@ namespace MouseDroid
                 _look.x += unchecked(lx - _lookX) * sens;
                 _look.y += unchecked(ly - _lookY) * sens;
                 _lookX = lx; _lookY = ly;
+            }
+            int gx = _buf[16], gy = _buf[17];
+            if (gx != _gyroX || gy != _gyroY)
+            {
+                if (Time.frameCount - _lookFrame > 3) _look = Vector2.zero;
+                _look.x += unchecked(gx - _gyroX) / 4096f;
+                _look.y += unchecked(gy - _gyroY) / 4096f;
+                _gyroX = gx; _gyroY = gy;
             }
 
             // A button that went down since the last look is held for the rest of this frame

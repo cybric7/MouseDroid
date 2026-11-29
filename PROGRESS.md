@@ -1486,6 +1486,23 @@ Defaults 100 %, FSR off, heat control on. Read when the game starts.
 - `urp.sh` info shows upscalingFilter and FSR sharpness. Note `urp.sh "scale=x"` now becomes the
   base that launcher and heat multiply.
 
+## 2026-11-29: gyro aiming
+
+Asked for by the user: aim by turning the device, on by default, can be turned off in the launcher.
+
+- Launcher card "Gyro aiming" (`launcher/GyroCard.java`): on/off (pref `gyro_aim`, default on) and
+  sensitivity 0.5-4.0x (pref `gyro_sens` in tenths, default 15 = 1.5x). Read when the game starts.
+- `shell/GyroAim.java` (MouseActivity: created in onCreate, listens between onResume/onPause):
+  `TYPE_GYROSCOPE` at 200 Hz on the main thread, rates mapped to the screen's axes by display
+  rotation (sensorLandscape can be either way round), yaw = turn about the screen's up axis,
+  pitch = about its right axis ("local space"), tightening below 1.2 deg/s against shake and drift,
+  gaps over 0.1 s not integrated. Integrated degrees x sensitivity go into PadState offsets 64/68
+  (int, 1/4096 degree, ever increasing). Logcat tag `MouseGyro`. No gyroscope -> nothing happens.
+- `tools/compat/Pad.cs` adds the differences to the same look the touch area uses, so it goes
+  through ApplyGyro (zoom multiplier applies) and is dropped while no one takes it (menus, cutscenes).
+- Built: compat compiles, `build/MouseDroid-nogame.apk` rebuilt. Not tried on a device yet
+  (directions of yaw/pitch to confirm by hand).
+
 ## Known open issues
 
 1. One EXPERIMENT patch is left in `patches.txt` (`applyUIPostProcessToBackbuffer` = false); volumetric lighting and rain run again but are not yet compared with the PC version.

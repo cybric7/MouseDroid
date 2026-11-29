@@ -32,6 +32,10 @@ import java.nio.ByteOrder;
 //   56  int    bit 0: FSR 1 upscaling while the render scale is below 1
 //   60  float  heat factor, 0.5..1: HeatControl lowers it while the GPU is hot, and
 //              the render scale is multiplied by it (1 = no heat control)
+//   64  int    gyro look yaw, pitch: total view turn from the gyroscope in 1/4096
+//              degree, already scaled by its sensitivity, yaw right-positive, pitch
+//              down-positive; ever increasing (wraps; the reader takes differences)
+//              (GyroAim)
 //
 // Written from the UI thread only, read from Unity's.
 public final class PadState
@@ -44,7 +48,7 @@ public final class PadState
     private static final ByteBuffer buf = ByteBuffer.allocateDirect(128).order(ByteOrder.nativeOrder());
     // Two controls can share a button: it stays down until both are let go.
     private static final int[] held = new int[16];
-    private static double lookX, lookY;
+    private static double lookX, lookY, gyroX, gyroY;
 
     private PadState() { }
 
@@ -77,6 +81,15 @@ public final class PadState
         lookY += dy * 256.0;
         buf.putInt(20, (int) (long) lookX);
         buf.putInt(24, (int) (long) lookY);
+    }
+
+    /** View turn from the gyroscope, in degrees (yaw right, pitch down). */
+    static void gyro(float yaw, float pitch)
+    {
+        gyroX += yaw * 4096.0;
+        gyroY += pitch * 4096.0;
+        buf.putInt(64, (int) (long) gyroX);
+        buf.putInt(68, (int) (long) gyroY);
     }
 
     /** The game's frame number; 0 before its first frame (or with a game build that does not write it). */

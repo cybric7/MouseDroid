@@ -230,6 +230,9 @@ public class LauncherActivity extends Activity
         frameGen = new FrameGenCard(this, prefs, REQ_LOSSLESS_DLL, steamHost);
         root.addView(frameGen.build(), Ui.matchWrap(this, SECTION_GAP));
 
+        // Gyro aiming. Read by the game when it starts (shell/GyroAim).
+        root.addView(new GyroCard(this, prefs).build(), Ui.matchWrap(this, SECTION_GAP));
+
         // Foldables. Read by the game when it starts (MouseActivity).
         Ui.Section foldSection = new Ui.Section(this, "Foldables", "fold");
         root.addView(foldSection.root, Ui.matchWrap(this, SECTION_GAP));
