@@ -154,9 +154,45 @@ def main():
                 print(f'data.unity3d at {data_at} ({pad / 1e6:.1f} MB padding)')
             if isinstance(src, bytes): z.writestr(zipfile.ZipInfo(arc), src)
             else: z.write(src, arc)
+    drop_zip64_end(tmp)
     os.replace(tmp, out)
     size = os.path.getsize(out)
     print(f'{out}: {len(files)} files, {size / 1e9:.3f} GB{" (OVER the 4 GiB zip32 limit!)" if size >= 2 ** 32 else ""}')
 
 
-main()
+def drop_zip64_end(path):
+    """Drop the zip64 end record when the 32-bit one holds every value.
+
+    Python writes a zip64 end record (and its locator, 76 bytes) as soon as the central
+    directory starts past 2 GiB, while the real values still fit the 32-bit end record below
+    4 GiB. Android's java.util.zip.ZipFile (OpenJDK 8's zip_util.c) reads the zip64 record only
+    when a 32-bit field is 0xFFFFFFFF / 0xFFFF; otherwise it takes the central directory to end
+    where the zip64 record starts in its place, 76 bytes too far: "invalid CEN header (bad
+    signature)", and MouseActivity cannot read unity_app_guid to stage the metadata of a
+    rebuilt game code. Setting the 32-bit offset to 0xFFFFFFFF instead fixes Java and breaks
+    Unity's own reader ("Not enough storage space to install required resources"); with the
+    32-bit record alone both read the archive. Entries keep their zip64 extra fields.
+    """
+    with open(path, 'r+b') as f:
+        f.seek(-22, os.SEEK_END)            # no archive comment: the end record is last
+        end = f.tell()
+        eocd = f.read(22)
+        assert eocd[:4] == b'PK\x05\x06', f'{path}: no end of central directory record'
+        f.seek(end - 20)
+        locator = f.read(20)
+        if locator[:4] != b'PK\x06\x07':
+            return                          # no zip64 end record
+        end64, = struct.unpack_from('<Q', locator, 8)
+        f.seek(end64)
+        rec = f.read(56)
+        assert rec[:4] == b'PK\x06\x06' and end64 + 56 == end - 20, f'{path}: unexpected zip64 end record'
+        total, cd_size, cd_offset = struct.unpack_from('<QQQ', rec, 32)
+        if total >= 0xFFFF or cd_size >= 0xFFFFFFFF or cd_offset >= 0xFFFFFFFF:
+            return                          # needs zip64: past what the 32-bit record can say
+        f.seek(end64)
+        f.write(eocd)
+        f.truncate()
+
+
+if __name__ == '__main__':
+    main()

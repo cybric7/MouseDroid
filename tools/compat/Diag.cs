@@ -42,6 +42,7 @@ namespace MouseDroid
             if (Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + 1f;
             TouchUi.Check();
+            TerrainFix.Check();
             var urp = Path.Combine(Application.persistentDataPath, "urp");
             if (File.Exists(urp))
             {

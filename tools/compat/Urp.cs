@@ -8,6 +8,8 @@
 //   vsync=2         QualitySettings.vSyncCount
 //   pace=0 | pace=1 frame pacing off / on at the game's current limit (FrameRate.cs, mousefg.cpp)
 //   lead=8          the pacer's lead in ms, fixed (-1: learnt again)
+//   terrain         report the active terrains (instanced drawing, heightmap format, material)
+//   terrain.instanced=0 | 1   Terrain.drawInstanced off / on for every active terrain
 //   <property>=<v>  any other bool / int / float / enum property of the asset
 // The answer goes to files/dump/urp.txt and to the log. Reflection only: this assembly
 // does not reference the pipeline's own assembly.
@@ -45,6 +47,10 @@ namespace MouseDroid
                         t.GetMethod("SetVolumetricLightingEnabled", All).Invoke(asset, new object[] { tok.Substring(4) == "1" });
                     else if (tok.StartsWith("scale="))
                         t.GetMethod("SetRenderScale", All).Invoke(asset, new object[] { float.Parse(tok.Substring(6), CultureInfo.InvariantCulture) });
+                    else if (tok == "terrain")
+                        Terrains(sb, null);
+                    else if (tok.StartsWith("terrain.instanced="))
+                        Terrains(sb, tok.Substring(18) == "1");
                     else if (tok.IndexOf('=') > 0)
                     {
                         // any other property of the asset, by name: bool, int, float or enum
@@ -82,6 +88,31 @@ namespace MouseDroid
             sb.AppendLine("  refresh current " + Screen.currentResolution.refreshRateRatio.value.ToString("0.##", CultureInfo.InvariantCulture) + ", list" + rates
                 + "; last frame " + (Time.unscaledDeltaTime * 1000f).ToString("0.0", CultureInfo.InvariantCulture) + " ms");
             return sb.ToString();
+        }
+
+        // The active terrains, and optionally their instanced drawing switched. By reflection: the
+        // on-phone compile of this assembly does not reference UnityEngine.TerrainModule.
+        static void Terrains(StringBuilder sb, bool? instanced)
+        {
+            var terrainType = System.Type.GetType("UnityEngine.Terrain, UnityEngine.TerrainModule");
+            if (terrainType == null) { sb.AppendLine("terrain: UnityEngine.Terrain not found"); return; }
+            var BS = BindingFlags.Static | BindingFlags.Public;
+            var terrains = (System.Array)terrainType.GetProperty("activeTerrains", BS).GetValue(null);
+            sb.AppendLine("terrain: " + terrains.Length + " active; R16 render texture supported " + SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.R16)
+                + ", instancing supported " + SystemInfo.supportsInstancing);
+            var drawInstanced = terrainType.GetProperty("drawInstanced", All);
+            var material = terrainType.GetProperty("materialTemplate", All);
+            var data = terrainType.GetProperty("terrainData", All);
+            foreach (Object terrain in terrains)
+            {
+                if (instanced.HasValue) drawInstanced.SetValue(terrain, instanced.Value);
+                var mat = material.GetValue(terrain) as Material;
+                var td = data.GetValue(terrain);
+                var heightmap = td == null ? null : td.GetType().GetProperty("heightmapTexture", All).GetValue(td) as Texture;
+                sb.AppendLine("  '" + terrain.name + "' drawInstanced=" + drawInstanced.GetValue(terrain)
+                    + " material " + (mat == null ? "none" : "'" + mat.name + "' shader '" + mat.shader.name + "'")
+                    + " heightmap " + (heightmap == null ? "none" : heightmap.width + "x" + heightmap.height + " " + heightmap.graphicsFormat));
+            }
         }
     }
 }

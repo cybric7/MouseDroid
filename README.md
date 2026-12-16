@@ -252,3 +252,5 @@ The licences of the third-party components built into the APK ship inside it, in
   data and code patching.
 - The on-phone build runs [Termux](https://termux.dev)'s clang and Python packages, Microsoft's
   Mono runtime for Android, and Google's d8.
+- [Matheus Ribeiro](https://github.com/matheushribeiro545): the terrain fix for Adreno 740
+  (missing floor in Bandel's lab, #1) and the `data.apk` zip64 fix.
