@@ -195,7 +195,7 @@ if [ "$INSTALL" = 1 ]; then
     a install -r "$(cygpath -m "$ROOT/build/MouseDroid-dev.apk")" | tail -1
     a shell mkdir -p $EXT/aa
     step "phone: data.apk (changed chunks only)"
-    "$PY" "$ROOT/tools/apk/push_delta.py" "$(cygpath -m "$ROOT/build/data.apk")" $EXT/data.apk "$SER"
+    "$PY" "$(cygpath -m "$ROOT/tools/apk/push_delta.py")" "$(cygpath -m "$ROOT/build/data.apk")" $EXT/data.apk "$SER"
     step "phone: bundles (newer files only)"
     a push --sync "$(cygpath -m "$W/aa/StandaloneWindows64")" $EXT/aa/ | tail -1
     step "phone: sound banks (newer files only)"
