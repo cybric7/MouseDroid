@@ -31,7 +31,7 @@ public final class GyroAim implements SensorEventListener
     private static final String TAG = "MouseGyro";
 
     public static final String KEY_ON = "gyro_aim", KEY_SENS = "gyro_sens";
-    public static final boolean DEFAULT_ON = true;
+    public static final boolean DEFAULT_ON = false;
     /** Sensitivity, view degrees per degree the device turns, in tenths (launcher slider). */
     public static final int DEFAULT_SENS = 15, MIN_SENS = 5, MAX_SENS = 40;
 

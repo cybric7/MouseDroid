@@ -1488,9 +1488,9 @@ Defaults 100 %, FSR off, heat control on. Read when the game starts.
 
 ## 2026-11-29: gyro aiming
 
-Asked for by the user: aim by turning the device, on by default, can be turned off in the launcher.
+Asked for by the user: aim by turning the device, turned on in the launcher (off by default since v0.2.0: directions not yet confirmed on a device).
 
-- Launcher card "Gyro aiming" (`launcher/GyroCard.java`): on/off (pref `gyro_aim`, default on) and
+- Launcher card "Gyro aiming" (`launcher/GyroCard.java`): on/off (pref `gyro_aim`, default off) and
   sensitivity 0.5-4.0x (pref `gyro_sens` in tenths, default 15 = 1.5x). Read when the game starts.
 - `shell/GyroAim.java` (MouseActivity: created in onCreate, listens between onResume/onPause):
   `TYPE_GYROSCOPE` at 200 Hz on the main thread, rates mapped to the screen's axes by display

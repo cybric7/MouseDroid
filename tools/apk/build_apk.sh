@@ -43,7 +43,7 @@ APP_CLASS=""
 cat > "$W/AndroidManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="$PKG" android:versionCode="1" android:versionName="0.1-dev">
+    package="$PKG" android:versionCode="2" android:versionName="0.2.0">
     <!-- targetSdk 28, and it has to stay there: the game is built on the phone, by a compiler
          the app downloads and runs. Android decides from targetSdkVersion whether an app may
          execute a file it wrote itself (28 and lower: yes; 29 and up: never). Termux and
