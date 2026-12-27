@@ -122,25 +122,26 @@ build_data() {
     # game's, so a game update redoes only what Steam replaced. What it cannot see is a changed
     # converter: then the bundles that carry shaders are redone (ONLY_SHADER_BUNDLES).
     src="$MOUSE_GAME_DATA/StreamingAssets/aa/StandaloneWindows64"; dst="$(cygpath -m "$W/aa/StandaloneWindows64")"
-    # .built: line 1 the game folder, line 2 the tools' fingerprint
-    local old_game old_fp
+    # .built: line 1 the game folder, line 2 the tools' fingerprint. It is true of every bundle
+    # there is at any moment, so a build that is stopped does not leave the old converter's
+    # bundles for the new one's.
+    local old_game old_fp have
     old_game=$(sed -n 1p "$W/aa/.built" 2>/dev/null || true); old_fp=$(sed -n 2p "$W/aa/.built" 2>/dev/null || true)
+    have=$(find "$W/aa/StandaloneWindows64" -name '*.bundle' -print -quit)
     if [ "$FORCE_DATA" = 1 ] || { [ -n "$old_game" ] && [ "$old_game" != "$MOUSE_GAME_DATA" ]; }; then
         # forced, or another copy of the game: output dates say nothing about it, redo them all
         step "bundles: starting over"
         find "$W/aa/StandaloneWindows64" -name '*.bundle' -delete
-    elif [ -n "$old_fp" ] && [ "$old_fp" != "$fp" ]; then
+    elif [ -n "$have" ] && [ "$old_fp" != "$fp" ]; then
         step "bundles: converter changed, redoing the bundles with shaders"
-        rm -f "$W/aa/.built"
         ONLY_SHADER_BUNDLES=1 "$PY" "$ROOT/tools/data-port/retarget_bundles.py" "$src" "$dst" "$(cygpath -m "$ROOT/.cache/shadercache")"
     fi
+    printf '%s\n%s\n' "$MOUSE_GAME_DATA" "$fp" > "$W/aa/.built"
     n_src=$(find "$GAME/StreamingAssets/aa/StandaloneWindows64" -name '*.bundle' | wc -l)
     step "bundles: converting what is new or changed ($n_src in the game)"
-    rm -f "$W/aa/.built"
     "$PY" "$ROOT/tools/data-port/retarget_bundles.py" "$src" "$dst" "$(cygpath -m "$ROOT/.cache/shadercache")"
     n_dst=$(find "$W/aa/StandaloneWindows64" -name '*.bundle' | wc -l)
     [ "$n_dst" -ge "$n_src" ] || { echo "only $n_dst of $n_src bundles were written" >&2; exit 1; }
-    printf '%s\n%s\n' "$MOUSE_GAME_DATA" "$fp" > "$W/aa/.built"
     step "data done"
 }
 
