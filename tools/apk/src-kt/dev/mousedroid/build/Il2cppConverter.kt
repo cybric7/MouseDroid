@@ -95,7 +95,9 @@ object Il2cppConverter {
         val md = MessageDigest.getInstance("SHA-256")
         md.update("recipe 1\n".toByteArray())
         for (f in managed.listFiles().orEmpty().filter { it.name.endsWith(".dll") }.sortedBy { it.name }) {
-            md.update("${f.name}:${f.length()}\n".toByteArray())
+            // By content: an assembly's length is rounded up to its file alignment, so a small
+            // update of the game can leave every length as it was.
+            md.update(f.name.toByteArray()); md.update(f.readBytes())
         }
         for (f in PackageCompiler.outputDir(root).listFiles().orEmpty()
             .filter { it.name.endsWith(".dll") }.sortedBy { it.name }) {

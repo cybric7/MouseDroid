@@ -123,6 +123,15 @@ object ToolchainFetcher {
         "usr/lib/aarch64-linux-android/",
     )
 
+    /**
+     * The last of those files in the archive, with its length; another [NDK] has another one. They
+     * are written in the archive's order, so with this one all of them are there. A file from the
+     * middle does not tell: a fetch cut off after it left headers out, and the test compile, which
+     * needs only a few, passed. The build then failed on every try, and nothing fetched them again.
+     */
+    private const val NDK_LAST = "usr/include/media/NdkMediaFormat.h"
+    private const val NDK_LAST_BYTES = 17204L
+
     data class Progress(
         val step: String,
         /** 0f..1f within the current step, or -1f when the size is unknown. */
@@ -150,6 +159,10 @@ object ToolchainFetcher {
     fun isPresent(root: File): Boolean =
         File(root, "verified").isFile &&
             clang(root).canExecute() &&
+            sysrootPresent(root)
+
+    private fun sysrootPresent(root: File): Boolean =
+        File(sysroot(root), NDK_LAST).length() == NDK_LAST_BYTES &&
             File(sysroot(root), "usr/include/stdio.h").isFile &&
             File(sysroot(root), "usr/lib/aarch64-linux-android/33/libc.so").isFile
 
@@ -183,7 +196,7 @@ object ToolchainFetcher {
             markStaged(root, name)
         }
 
-        if (!File(sysroot(root), "usr/include/stdio.h").isFile) {
+        if (!sysrootPresent(root)) {
             send(Progress("Android sysroot", 0f, "reading the archive index"))
             fetchNdkSysroot(root) { done, total ->
                 trySend(Progress("Android sysroot", done.toFloat() / total, mb(done, total)))
