@@ -60,6 +60,8 @@ public class LauncherActivity extends Activity
     private CheckBox syncBefore, uploadAfter;
     private final ArrayDeque<String> logLines = new ArrayDeque<>();
     private boolean busy, returningFromGame;
+    /** The question which saves to keep, once it was asked. */
+    private AlertDialog conflict;
     /** What asked for the sign-in screen, when it was not the Sign in button (run once signed in). */
     private Runnable afterSignIn;
     /** The Steam sign-in, for the cards that download with it (the game, Lossless.dll). */
@@ -95,6 +97,7 @@ public class LauncherActivity extends Activity
 
     @Override protected void onDestroy()
     {
+        if (conflict != null) conflict.cancel();   // nobody can answer it any more, and a sync waits for it
         LauncherLog.setListener(null);
         worker.shutdown();
         super.onDestroy();
@@ -587,6 +590,8 @@ public class LauncherActivity extends Activity
         sb.append("\n\nKeep which side? The other side's files are replaced (phone files are backed up first).");
         main.post(() ->
         {
+            // The screen went away while the saves were compared: no question, and nothing changes.
+            if (isFinishing() || isDestroyed()) { reply(lock, answer, answered, null); return; }
             busyBar.setVisibility(View.GONE);
             AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle("Save conflict")
@@ -597,6 +602,7 @@ public class LauncherActivity extends Activity
                 .setOnCancelListener(x -> reply(lock, answer, answered, null))
                 .create();
             d.show();
+            conflict = d;
             TextView m = d.findViewById(android.R.id.message);
             if (m != null) m.setGravity(Gravity.START);
         });
