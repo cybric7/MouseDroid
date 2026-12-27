@@ -121,7 +121,11 @@ object DataBuild {
     private fun bundlesStamp(tools: String, source: File): String {
         var n = 0; var bytes = 0L
         source.listFiles()?.forEach { if (it.name.endsWith(".bundle")) { n++; bytes += it.length() } }
-        return "$tools bundles $n $bytes"
+        // The catalog beside them has every bundle's checksum, so an update that leaves their
+        // number and size as they were shows there.
+        val catalog = File(source.parentFile, "catalog.bin")
+        val sum = if (catalog.isFile) ToolchainFetcher.sha256(catalog).take(16) else "-"
+        return "$tools bundles $n $bytes $sum"
     }
 
     /** The package's note also names the package itself: one pushed from a PC over it is not ours. */
@@ -141,9 +145,48 @@ object DataBuild {
             audioCurrent(File(data, "StreamingAssets/Audio"), audioDir(context))
     }
 
-    private fun audioCurrent(from: File, to: File): Boolean =
-        !from.isDirectory || from.walkTopDown().filter { it.isFile }
-            .all { File(to, it.relativeTo(from).path).length() == it.length() }
+    private fun audioCurrent(from: File, to: File): Boolean = staleAudio(from, to).isEmpty()
+
+    /** The sound files that are not in [to], or were copied there from another version of the game. */
+    private fun staleAudio(from: File, to: File): List<File> {
+        if (!from.isDirectory) return emptyList()
+        val made = audioNote(to)
+        return from.walkTopDown().filter { it.isFile }.filter {
+            val path = it.relativeTo(from).path
+            File(to, path).length() != it.length() || made[path] != stampOf(it)
+        }.toList()
+    }
+
+    /** What each sound file was copied from. Its length alone does not say: an update can keep it. */
+    private fun audioNote(to: File): Map<String, String> = read(note(to)).orEmpty().lineSequence()
+        .filter { '\t' in it }.associate { it.substringBefore('\t') to it.substringAfter('\t') }
+
+    /** Copies what is stale and notes it, also when it is stopped half way: the rest is for the next time. */
+    private suspend fun copyAudio(from: File, to: File, onProgress: (Long, Long) -> Unit): Int {
+        val files = staleAudio(from, to)
+        val total = files.sumOf { it.length() }.coerceAtLeast(1)
+        val made = audioNote(to).toMutableMap()
+        var copied = 0L
+        to.mkdirs()
+        try {
+            for (f in files) {
+                coroutineContext.ensureActive()
+                val path = f.relativeTo(from).path
+                val out = File(to, path)
+                out.parentFile?.mkdirs()
+                val part = File(out.parentFile, out.name + ".part")
+                val stamp = stampOf(f)
+                f.inputStream().use { input -> part.outputStream().use { input.copyTo(it, 1 shl 20) } }
+                if (!part.renameTo(out)) throw IOException("could not move $part to $out")
+                made[path] = stamp
+                copied += f.length()
+                onProgress(copied, total)
+            }
+        } finally {
+            note(to).writeText(made.entries.joinToString("") { "${it.key}\t${it.value}\n" })
+        }
+        return files.size
+    }
 
     // ── the build ──────────────────────────────────────────────────────────────────────────
 
@@ -294,24 +337,15 @@ object DataBuild {
             log("Sound banks: already copied")
         } else {
             val t0 = System.currentTimeMillis()
-            val files = audioFrom.walkTopDown().filter { it.isFile }.toList()
-            val total = files.sumOf { it.length() }.coerceAtLeast(1)
-            needSpace(audioTo.parentFile ?: audioTo, total - sizeOf(audioTo) + (64L shl 20), "the sound banks")
-            var copied = 0L
+            // A changed file is written beside the old one before it takes its place.
+            needSpace(audioTo.parentFile ?: audioTo, sizeOf(audioFrom) - sizeOf(audioTo) + (128L shl 20), "the sound banks")
             val step = "Copying the sound banks"
-            for (f in files) {
-                coroutineContext.ensureActive()
-                val to = File(audioTo, f.relativeTo(audioFrom).path)
-                if (to.length() != f.length()) {
-                    to.parentFile?.mkdirs()
-                    val part = File(to.parentFile, to.name + ".part")
-                    f.inputStream().use { input -> part.outputStream().use { input.copyTo(it, 1 shl 20) } }
-                    if (!part.renameTo(to)) throw IOException("could not move $part to $to")
-                }
-                copied += f.length()
+            var bytes = 0L
+            val files = copyAudio(audioFrom, audioTo) { copied, total ->
+                bytes = total
                 trySend(Progress(step, copied.toFloat() / total, "${copied shr 20} of ${total shr 20} MB"))
             }
-            log("Sound banks: ${files.size} files copied in ${secs(t0)} (${total shr 20} MB)")
+            log("Sound banks: $files files copied in ${secs(t0)} (${bytes shr 20} MB)")
         }
         send(Progress("Game data ready", 1f, ""))
     }.flowOn(Dispatchers.IO)

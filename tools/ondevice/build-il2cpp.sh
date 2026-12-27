@@ -202,11 +202,16 @@ obj_name() { printf 'obj/%s%s.o' "$1" "$(echo "${2#$3/}" | tr -c 'A-Za-z0-9._-' 
 # minutes inside a full build). Unoptimised it takes 10 s and 0.8 GB. The PC build compiles
 # it optimised; what is lost here is a few instructions per call from the engine into the
 # game's code. The big generated C files are tables of data and compile fine as they are.
+#
+# The old object goes first. A compiler that is killed (Android, when memory runs out) leaves
+# it where it is, and the check after the phase, which asks whether every unit has an object,
+# took it for the new one: the build ended well with the old code in it.
 cat > obj/.cc <<'WORKER'
 #!/system/bin/sh
 f="$1"
 rel="${f#$CC_TREE/}"
 out=$(printf 'obj/%s%s.o' "$CC_PREFIX" "$(echo "$rel" | tr -c 'A-Za-z0-9._-' '_')")
+rm -f "$out"
 if [ "$CC_LANG" = c++ ] && [ "$(stat -c %s "$f")" -gt "$BIG_TU" ]; then
     echo "### too big to optimise on a phone, compiled plain: $rel"
     exec $CLANG -x "$CC_LANG" -std="$CC_STD" $CXXFLAGS -O0 $DEF $INC $TGT \
@@ -290,6 +295,14 @@ compile_all() {
     done < obj/.now
 
     if [ "$built" -gt 0 ]; then
+        # What is compiled now leaves the manifest first. If this build is cut off, its objects
+        # are newer than the manifest, and a later build from the older sources (an older app
+        # installed again) would take them for its own.
+        sed 's/^/  /' obj/.todo > obj/.gone
+        grep -v -F -f obj/.gone "$MANIFEST" > obj/.hashes.new
+        mv obj/.hashes.new "$MANIFEST"
+        rm -f obj/.gone
+
         # Largest first. With a pool the run ends when the last unit ends, so
         # starting the long ones early keeps the tail short -- a 2 MB generated
         # file scheduled last leaves seven cores idle while it finishes.

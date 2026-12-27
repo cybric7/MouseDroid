@@ -507,7 +507,7 @@ final class TouchControlsView extends View
         for (int i = list.size() - 1; i >= 0; i--)
         {
             ControlsLayout.Control c = list.get(i);
-            if (!shown(c) || !c.isJoystick()) continue;
+            if (!shown(c) || !c.isJoystick() || taken(c)) continue;
             float r = width(c) / 2f;
             float ddx = x - cx(c), ddy = y - cy(c);
             if (ddx * ddx + ddy * ddy <= r * r * 1.1f) return c;
@@ -516,12 +516,18 @@ final class TouchControlsView extends View
         for (int i = list.size() - 1; i >= 0; i--)
         {
             ControlsLayout.Control c = list.get(i);
-            if (!shown(c) || !c.isJoystick() || !c.dynamic) continue;
-            if (sticks.containsKey(c) && sticks.get(c).pointer >= 0) continue;   // one thumb per stick
+            if (!shown(c) || !c.isJoystick() || !c.dynamic || taken(c)) continue;
             zone(c, rect);
             if (rect.contains(x, y)) return c;
         }
         return null;
+    }
+
+    /** One thumb per stick: another finger beside it, or on it, does something else. */
+    private boolean taken(ControlsLayout.Control c)
+    {
+        Stick s = sticks.get(c);
+        return s != null && s.pointer >= 0;
     }
 
     /** A floating stick's catchment: its range around where it sits, kept on screen. */

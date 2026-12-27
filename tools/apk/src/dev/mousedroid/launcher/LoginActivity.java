@@ -319,8 +319,9 @@ public class LoginActivity extends Activity
     private void submitCode()
     {
         String c = code.getText().toString().trim();
+        if (c.isEmpty()) return;   // the question stays open
         CompletableFuture<String> f = pendingCode.getAndSet(null);
-        if (c.isEmpty() || f == null) return;
+        if (f == null) return;
         hideKeyboard();
         codeRow.setVisibility(View.GONE);
         setStatus("Checking the code…", true);

@@ -19,6 +19,7 @@ import os, struct, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dxbc, glslfix, spv
+from convert import write_file, check_room
 
 UNITYVK = os.environ.get('MOUSE_UNITYVK') or os.path.join(HERE, 'native', 'unityvk.exe')   # the phone names its own build
 HLSLCC_FLAGS = 0x40000 | 0x1 | 0x8000000
@@ -62,10 +63,10 @@ def translate(code, params, work, tag, shader=None):
     """DXBC kernel -> (GLSL, SPIR-V bytes)."""
     os.makedirs(work, exist_ok=True)
     base = os.path.join(work, tag)
-    open(base + '.dxbc', 'wb').write(dxbc.with_rdef(code, params))
+    write_file(base + '.dxbc', dxbc.with_rdef(code, params))
     for ext in ('.s.0.glsl', '.s.err', '.spv', '.spv.err'):
         if os.path.exists(base + ext): os.remove(base + ext)
-    open(base + '.hlsl.jobs', 'w').write(f'{base}.s\t{HLSLCC_FLAGS:x}\t{base}.dxbc\n')
+    write_file(base + '.hlsl.jobs', f'{base}.s\t{HLSLCC_FLAGS:x}\t{base}.dxbc\n')
     subprocess.run([UNITYVK, 'hlsl', base + '.hlsl.jobs'], capture_output=True)
     if not os.path.exists(base + '.s.0.glsl'):
         raise ComputeError('hlslcc: ' + (open(base + '.s.err').read() if os.path.exists(base + '.s.err') else 'no output'))
@@ -73,12 +74,15 @@ def translate(code, params, work, tag, shader=None):
     if shader:      # debug_overrides.json entries with "stage": "comp" (see convert.apply_overrides)
         import convert
         src = [convert.apply_overrides(src[0], 'comp', shader)]
-    open(base + '.glsl', 'w').write(src[0])
-    open(base + '.spv.jobs', 'w').write(f'{base}.glsl\tcomp\t{base}.spv\n')
+    write_file(base + '.glsl', src[0])
+    write_file(base + '.spv.jobs', f'{base}.glsl\tcomp\t{base}.spv\n')
     subprocess.run([UNITYVK, 'spv', base + '.spv.jobs'], capture_output=True)
     if not os.path.exists(base + '.spv'):
         raise ComputeError('glslang: ' + open(base + '.spv.err').read())
-    return src[0], open(base + '.spv', 'rb').read()
+    code = open(base + '.spv', 'rb').read()
+    if not spv.complete(code):
+        raise ComputeError('glslang: the output is cut short')
+    return src[0], code
 
 
 def _resources(refl):
@@ -116,10 +120,15 @@ def convert_variant(d3d, work, tag):
     for ki, k in enumerate(out['kernels']):
         for ui, u in enumerate(k['uniqueVariants']):
             src_u = d3d['kernels'][ki]['uniqueVariants'][ui]
-            try:
-                glsl, code = translate(bytes(src_u['code']), kernel_params(d3d, src_u), work, f'{tag}_{k["name"]}_{ui}', tag)
-            except ComputeError as e:
-                errors.append(f'{k["name"]}[{ui}]: {str(e)[:200]}')
+            code = None
+            for _ in range(2):      # a failure counts the second time only (see Converter.run)
+                try:
+                    glsl, code = translate(bytes(src_u['code']), kernel_params(d3d, src_u), work, f'{tag}_{k["name"]}_{ui}', tag)
+                    break
+                except ComputeError as e:
+                    check_room(work); why = str(e)
+            if code is None:
+                errors.append(f'{k["name"]}[{ui}]: {why[:200]}')
                 u['code'] = []      # an empty kernel is reported by the engine instead of crashing the driver
                 continue
             refl = spv.reflect(code); res = _resources(refl)

@@ -1,8 +1,8 @@
 """D3D11 -> Vulkan conversion of Unity Shader objects.
 
-Per pass, each D3D fragment variant is paired with the vertex variant Unity
-would select for the same keyword state, and the pair becomes one Vulkan
-subprogram (Vulkan keeps every stage in one program; D3D keeps them apart).
+Per pass, the D3D variants of the stages that Unity can select together become
+one Vulkan subprogram (Vulkan keeps every stage in one program; D3D keeps them
+apart and selects a variant for each).
 Each stage goes DXBC (+ rebuilt RDEF) -> HLSLcc -> GLSL (samplers fused) ->
 glslang -> SPIR-V -> SMOL-V, the same road Unity's own Vulkan compile takes.
 
@@ -42,8 +42,20 @@ class ConvertError(Exception):
 
 # ── pairing ────────────────────────────────────────────────────────────────
 
+def closest(keywords, variants):
+    """The variant the engine takes when none has exactly these keywords
+    (ShaderLab::Program::FindBestMatchingSubProgram): the first with the best score."""
+    return max(variants, key=lambda v: len(v[0] & keywords) - 16 * len(v[0] - keywords))
+
+
 def pair_programs(ps):
-    """[(slot, {stagekey: (sp, pblob)})] -- one entry per Vulkan program to build."""
+    """[(slot, {stagekey: (sp, pblob)})] -- one entry per Vulkan program to build.
+
+    D3D selects a variant for every stage by itself, so all variants that agree on the keywords
+    both stages know can meet, and each such combination needs a program. One per fragment
+    variant is not enough: the pass that marks what a light can reach (StencilDeferred, Stencil
+    Volume) has one fragment variant and two vertex variants, and without the _SPOT one the
+    light of every spot lamp ends a metre away from it."""
     stages = {k: subprograms(ps[k], PLAT_D3D) for k in STAGE_KEYS}
     masks = {k: frozenset(ps[k]['m_SerializedKeywordStateMask']) for k in STAGE_KEYS}
     out = []
@@ -51,19 +63,15 @@ def pair_programs(ps):
     for si in slots:
         per = {k: [(frozenset(x[2]['m_KeywordIndices']), x) for x in stages[k] if x[0] == si] for k in STAGE_KEYS}
         lead = 'progFragment' if per['progFragment'] else 'progVertex'
+        rest = [k for k in STAGE_KEYS if k != lead and per[k]]
         for kl, xl in per[lead]:
-            combo = {lead: xl}
-            ok = True
-            for k in STAGE_KEYS:
-                if k == lead or not per[k]:
-                    continue
-                # the variant of stage k Unity would pick when the lead's keywords are on
-                m = [x for kk, x in per[k] if kk & masks[lead] == kl & masks[k]]
-                if not m:
-                    ok = False; break
-                combo[k] = m[0]
-            if ok:
-                out.append((si, combo))
+            combos = [{lead: (kl, xl)}]
+            for k in rest:
+                combos = [{**c, k: (kk, x)} for c in combos for kk, x in per[k]
+                          if all(kk & masks[o] == ko & masks[k] for o, (ko, _) in c.items())]
+            if not combos:      # the variant that belongs to it was stripped from the PC build
+                combos = [{lead: (kl, xl), **{k: closest(kl & masks[k], per[k]) for k in rest}}]
+            out += [(si, {k: x for k, (_, x) in c.items()}) for c in combos]
     return out
 
 
@@ -83,7 +91,8 @@ class Stage:
 #   5: ... recorded as texture parameters hlslcc_fbinput_N, which is where the engine looks
 #   6: structured buffers are named (they were written with an empty name and never bound)
 #   7: ... and textures are never renumbered onto a storage buffer's binding
-CONVERTER_VERSION = 10
+#  11: the length of instancing tables is listed, so the engine sets it (it stayed 2)
+CONVERTER_VERSION = 11
 
 
 # Debug overrides (debug_overrides.json beside this file), for printf-style shader
@@ -246,6 +255,7 @@ def build_program(stages, spirvs, d3d_vs_sub):
     cbuffers = {}   # unity name -> (cb dict, mask, binding)
     textures = {}   # name -> [mask, binding, extra]
     buffers = {}
+    constants = {}  # name -> [mask, constant id]
     for st, r in zip(stages, refl):
         mask = STAGE_MASK[st.key]
         d3d_cbs = {c['name']: c for c in st.params['cbuffers'] if c['name']}
@@ -290,8 +300,17 @@ def build_program(stages, spirvs, d3d_vs_sub):
                 textures[name] = [mask, (set_ << 16) | binding, extra]
         for name, set_, binding in _storage(r):
             buffers.setdefault(name, [0, (set_ << 16) | binding])[0] |= mask
+        for vid, dec in r['dec'].items():
+            for d in dec:
+                if d[0] == 'SpecId':
+                    constants.setdefault(r['names'][vid], [0, d[1]])[0] |= mask
 
-    params = dict(version=PARAMS_VERSION, cbuffers=[dict(name='', size=0, params=[], structs=[])], binds=[], tail=b'')
+    # Values outside any buffer: the specialization constants. VKGpuProgram::Prepare sets the
+    # length of the instancing tables (UNITY_RUNTIME_INSTANCING_ARRAY_SIZE) only if it is listed
+    # here. Left out, a table keeps the 2 entries HLSLcc declares, and every further instance of
+    # a draw reads past its end: decals, which are all drawn that way, came and went.
+    loose = [dict(name=n, type=1, rows=1, cols=1, matrix=0, arr=0, index=(m << 24) | i) for n, (m, i) in sorted(constants.items())]
+    params = dict(version=PARAMS_VERSION, cbuffers=[dict(name='', size=0, params=loose, structs=[])], binds=[], tail=b'')
     for name in sorted(cbuffers):
         cb, mask, binding = cbuffers[name]
         params['cbuffers'].append(dict(name=name, size=(cb['size'] + 15) & ~15,
@@ -309,6 +328,27 @@ def build_program(stages, spirvs, d3d_vs_sub):
 
 
 # ── batch driver ───────────────────────────────────────────────────────────
+
+def write_file(path, data):
+    """The whole file, or an error and no file. open(path).write(data) can leave an empty one
+    behind on a full disk without a word, and it would count as finished from then on."""
+    with open(path + '.part', 'wb' if isinstance(data, bytes) else 'w') as f:
+        f.write(data)
+    os.replace(path + '.part', path)
+
+
+def check_room(folder):
+    """Raises OSError when nothing more fits on the disk.
+
+    unityvk does not notice a full disk: what it wrote is then empty or cut short, which looks
+    like a shader that cannot be converted. So this is asked before a failure is believed."""
+    p = os.path.join(folder, f'_room{os.getpid()}')
+    try:
+        with open(p, 'wb') as f:
+            f.write(os.urandom(1 << 20)); f.flush(); os.fsync(f.fileno())
+    finally:
+        if os.path.exists(p): os.remove(p)
+
 
 def _run_parallel(mode, jobs, work, n=os.cpu_count() or 4):
     if not jobs:
@@ -336,39 +376,48 @@ class Converter:
         return os.path.join(self.cache, key[:2], key)
 
     def result(self, key):
-        d = self._dir(key)
-        try:
+        d = self._dir(key); status = self.result_status(key)
+        if status == 'ok':
             return open(os.path.join(d, 'sub.bin'), 'rb').read(), open(os.path.join(d, 'params.bin'), 'rb').read()
-        except FileNotFoundError:
-            pass
-        e = os.path.join(d, 'error.txt')
-        if os.path.exists(e):
-            raise ConvertError(open(e, encoding='utf-8', errors='replace').read())
+        if status == 'error':
+            raise ConvertError(open(os.path.join(d, 'error.txt'), encoding='utf-8', errors='replace').read())
         return None
 
     def submit(self, stages, d3d_vs_sub, shader=None):
+        """A program that failed in an earlier run is tried again: there are few, and that run may
+        have had a full disk."""
         for st in stages: st.shader = shader
         key = program_key(stages, shader)
-        if key not in self.pending and self.result_status(key) is None:
+        if key not in self.pending and self.result_status(key) != 'ok':
             self.pending[key] = (stages, d3d_vs_sub)
         return key
 
     def result_status(self, key):
         d = self._dir(key)
-        if os.path.exists(os.path.join(d, 'params.bin')): return 'ok'
+        size = lambda f: os.path.getsize(os.path.join(d, f)) if os.path.exists(os.path.join(d, f)) else 0
+        if size('sub.bin') and size('params.bin'): return 'ok'      # empty: left by a full disk
         if os.path.exists(os.path.join(d, 'error.txt')): return 'error'
         return None
 
     def run(self):
+        """Converts what was submitted, and what fails once more from the start: the fault can have
+        been the moment's (no room for a while, unityvk killed) and not the shader's."""
+        for _ in range(2):
+            self._convert()
+            self.pending = {k: v for k, v in self.pending.items() if self.result_status(k) != 'ok'}
+        self.pending = {}
+
+    def _convert(self):
         if not self.pending:
             return
         work = os.path.join(self.cache, '_jobs'); os.makedirs(work, exist_ok=True)
         hl = []
         for key, (stages, _) in self.pending.items():
             d = self._dir(key); os.makedirs(d, exist_ok=True)
+            for f in os.listdir(d): os.remove(os.path.join(d, f))   # of a run that was cut off
             paths = []
             for i, st in enumerate(stages):
-                p = os.path.join(d, f'{i}.dxbc'); open(p, 'wb').write(st.dxbc); paths.append(p)
+                p = os.path.join(d, f'{i}.dxbc'); write_file(p, st.dxbc); paths.append(p)
             hl.append(f'{os.path.join(d, "s")}\t{HLSLCC_FLAGS:x}\t{"|".join(paths)}')
         # Said out loud because on a phone this is minutes ("Build on this phone" shows the lines).
         say = (lambda m: print(f'  {len(self.pending)} programs: {m}', flush=True)) if len(self.pending) >= 100 else (lambda m: None)
@@ -409,7 +458,6 @@ class Converter:
                 for f in os.listdir(d):
                     if f not in ('sub.bin', 'params.bin', 'error.txt'):
                         os.remove(os.path.join(d, f))
-        self.pending = {}
 
     def _fuse(self, key):
         """HLSLcc's GLSL per stage (s.N.glsl) -> the GLSL glslang gets (f.N.glsl), or error.txt."""
@@ -432,9 +480,13 @@ class Converter:
             if last is not None:
                 fused[last] = glslfix.flip_y(fused[last], STAGE_GLSL[keys[last]])
             for i, src in enumerate(fused):
-                open(os.path.join(d, f'f.{i}.glsl'), 'w').write(src)
+                write_file(os.path.join(d, f'f.{i}.glsl'), src)
         except (ConvertError, glslfix.FuseError) as e:
-            open(os.path.join(d, 'error.txt'), 'w').write(str(e))
+            self._failed(d, e)
+
+    def _failed(self, d, e):
+        check_room(self.cache)
+        write_file(os.path.join(d, 'error.txt'), str(e))
 
     def _finish(self, key):
         """The stages' SPIR-V (f.N.spv) -> the Unity program (sub.bin, then params.bin), or error.txt."""
@@ -449,11 +501,13 @@ class Converter:
                 if not os.path.exists(p):
                     raise ConvertError('glslang: ' + open(p + '.err').read())
                 spirvs.append(open(p, 'rb').read())
+                if not spv.complete(spirvs[-1]):
+                    raise ConvertError(f'glslang: the output of stage {i} is cut short')
             sub, params = build_program(stages, spirvs, vsub)
-            open(os.path.join(d, 'sub.bin'), 'wb').write(sub)
-            open(os.path.join(d, 'params.bin'), 'wb').write(params)
+            write_file(os.path.join(d, 'sub.bin'), sub)
+            write_file(os.path.join(d, 'params.bin'), params)
         except ConvertError as e:
-            open(os.path.join(d, 'error.txt'), 'w').write(str(e))
+            self._failed(d, e)
 
     def _each(self, fn, done):
         """fn(key) for every pending program.

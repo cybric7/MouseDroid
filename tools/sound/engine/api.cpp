@@ -125,7 +125,7 @@ API int CSharp_Init(void*)
     if (!g_engine.initialized) {
         g_engine.initialized = true;
         tracef("MouseDroid sound engine: init");
-        if (!output_start()) tracef("output: none (the game runs, without sound)");
+        if (!output_start()) tracef("output: none yet (the game runs without sound until there is one)");
     }
     return AK_Success;
 }

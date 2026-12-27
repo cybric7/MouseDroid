@@ -55,9 +55,19 @@ namespace MouseDroid
             // to the screen's rate; without the pacer (frame generation on, no presentation timing)
             // it is the cap.
             _paced = SetPacing(1_000_000_000L / fps);
-            Application.targetFrameRate = _paced ? refresh : fps;
+            Application.targetFrameRate = UnityTarget(fps, refresh);
             Debug.LogWarning("MouseDroid: frame rate " + fps + (_paced ? " (paced)" : " (Unity's cap)") + "; game asked vSyncCount "
                 + _vsync + ", target " + _target + "; display " + refresh + " Hz");
+        }
+
+        // Unity gives each frame round(the screen's rate now / this target) refreshes. With the panel's
+        // highest rate as the target that was none while the screen ran below half of it (a 144 Hz
+        // panel at 60), and frames could come within one refresh, without any time between them (see
+        // Walking.cs). With 0.7 of it a frame gets one refresh at the highest rate and, on panels up to
+        // 170 Hz, at 60 too. The target does nothing else: Unity does not time the frames by it.
+        static int UnityTarget(int fps, int refresh)
+        {
+            return Mathf.Min(_paced ? refresh : fps, Mathf.RoundToInt(refresh * 0.7f));
         }
 
         /// For comparing (tools/urp.sh "pace=0|1"): off leaves the frame rate to Unity's own cap.
@@ -67,7 +77,7 @@ namespace MouseDroid
             if (fps <= 0) return "no frame rate set yet";
             _paced = on && SetPacing(1_000_000_000L / fps);
             if (!on) SetPacing(0);
-            Application.targetFrameRate = _paced ? HighestRefreshRate() : fps;
+            Application.targetFrameRate = UnityTarget(fps, HighestRefreshRate());
             return "frame rate " + fps + (_paced ? " paced" : " Unity's cap") + ", Unity target " + Application.targetFrameRate;
         }
 

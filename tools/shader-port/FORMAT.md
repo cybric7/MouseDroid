@@ -31,8 +31,12 @@ D3D *and* Vulkan slices of the same 6000.3.13f1 compile.
 | 25 | SPIR-V (Vulkan) |
 
 **D3D keeps VS and PS as separate subprograms. Vulkan (type 25) puts every
-stage into ONE subprogram under `progVertex`; `progFragment` is empty.** The
-converter therefore pairs each D3D vertex variant with its fragment variant.
+stage into ONE subprogram under `progVertex`; `progFragment` is empty.** D3D
+picks a variant for each stage by itself, so the converter writes one program for
+every combination of variants that agree on the keywords both stages know (their
+`m_SerializedKeywordStateMask`s). The engine takes the program with exactly the
+keywords that are on, else the first with the highest score: keywords in common
+minus 16 for each one the program has beyond them.
 
 ## Subprogram entry
 
@@ -98,6 +102,13 @@ int nBinds; { string name; int kind; ... }[nBinds]
   kind 4 sampler { int bindPoint; u32 sampler }
 CBParam = { string name; int type, rows, cols, isMatrix, arraySize, offset }
 ```
+
+The first cbuffer has no name and size 0: its params are values outside any buffer. A
+Vulkan program lists its specialization constants there, `offset` = `stageMask << 24 |
+constant id`. The one that matters is `UNITY_RUNTIME_INSTANCING_ARRAY_SIZE` (int, constant
+0), the length of the tables in `UnityInstancing_…` buffers. HLSLcc declares it as 2, and
+`VKGpuProgram::Prepare` sets the real length only for programs that list it. Without the
+entry nothing complains, but every instance after the second reads past the table.
 
 In 6000.3 the D3D compile factors parameters shared across variants out into
 `m_CommonParameters` (cbuffers flagged `m_IsPartialCB`). The converter writes

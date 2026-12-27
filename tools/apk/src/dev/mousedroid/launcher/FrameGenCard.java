@@ -2,6 +2,7 @@ package dev.mousedroid.launcher;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -34,7 +35,7 @@ import java.util.Locale;
  * file ends up in the app's private storage and is used from there. The settings take effect the
  * next time the game starts.
  */
-final class FrameGenCard
+final class FrameGenCard implements Download.Card
 {
     /** Lossless Scaling on Steam. */
     private static final int LOSSLESS_APP = 993090;
@@ -55,7 +56,6 @@ final class FrameGenCard
     private final SharedPreferences prefs;
     private final int requestCode;
     private final Host host;
-    private volatile boolean downloading, cancelDownload;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private TextView dllLine, flowLabel, lastRun, hint;
@@ -143,6 +143,7 @@ final class FrameGenCard
         lastRun = Ui.text(activity, "", 13, Ui.DIM, false);
         card.addView(lastRun, Ui.matchWrap(activity, 6));
         refresh();
+        Download.LOSSLESS.attach(this);
         return section.root;
     }
 
@@ -170,7 +171,7 @@ final class FrameGenCard
     {
         if (dllLine == null) return;
         File dll = FrameGen.dll(activity);
-        boolean has = FrameGen.hasDll(activity);
+        boolean has = FrameGen.hasDll(activity), downloading = Download.LOSSLESS.running();
         if (!downloading)
             dllLine.setText(has
                 ? String.format(Locale.ROOT, "Lossless.dll: ready (%.1f MB)", dll.length() / 1048576f)
@@ -216,35 +217,37 @@ final class FrameGenCard
 
     private void fromSteam()
     {
-        if (downloading) { cancelDownload = true; return; }
+        if (Download.LOSSLESS.running()) { Download.LOSSLESS.stop("Lossless.dll: cancelling…"); return; }
         TokenStore.Credentials c = host.credentials();
         if (c == null) { host.signIn(this::fromSteam); return; }
-        downloading = true;
-        cancelDownload = false;
-        dllLine.setText("Lossless.dll: connecting to Steam…");
-        refresh();
-        Thread t = new Thread(() ->
+        final Context app = activity.getApplicationContext();
+        Download.LOSSLESS.start("Lossless-steam", "Lossless.dll: connecting to Steam…", d ->
         {
-            final String problem = download(c);
-            main.post(() ->
-            {
-                downloading = false;
-                if (activity.isDestroyed()) return;
-                LauncherLog.log(problem == null ? "Lossless.dll downloaded from Steam" : "Lossless.dll: " + problem);
-                if (problem != null && !cancelDownload)
-                    new AlertDialog.Builder(activity).setTitle("Lossless.dll was not downloaded").setMessage(problem)
-                        .setPositiveButton("OK", null).show();
-                refresh();
-            });
-        }, "Lossless-steam");
-        t.setDaemon(true);
-        t.start();
+            String problem = download(app, c, d);
+            LauncherLog.log(problem == null ? "Lossless.dll downloaded from Steam" : "Lossless.dll: " + problem);
+            return problem;
+        });
+    }
+
+    @Override public void downloading(Download d)
+    {
+        dllLine.setText(d.text);
+        refresh();
+    }
+
+    @Override public void ended(String problem, boolean stopped)
+    {
+        if (activity.isDestroyed()) return;
+        if (problem != null && !stopped)
+            new AlertDialog.Builder(activity).setTitle("Lossless.dll was not downloaded").setMessage(problem)
+                .setPositiveButton("OK", null).show();
+        refresh();
     }
 
     /** Only Lossless.dll, out of Lossless Scaling's Windows depot. Null, or what went wrong. */
-    private String download(TokenStore.Credentials c)
+    private static String download(Context app, TokenStore.Credentials c, Download d)
     {
-        File dir = new File(FrameGen.dll(activity).getParentFile(), "steam");
+        File dir = new File(FrameGen.dll(app).getParentFile(), "steam");
         SteamSession s = new SteamSession();
         try
         {
@@ -255,15 +258,15 @@ final class FrameGenCard
                     @Override public void progress(long done, long total)
                     {
                         final int percent = total > 0 ? (int) (done * 100 / total) : 0;
-                        main.post(() -> { if (downloading) dllLine.setText("Lossless.dll: downloading… " + percent + "%"); });
+                        d.show("Lossless.dll: downloading… " + percent + "%", percent * 10);
                     }
                     @Override public void status(String text) {}
-                    @Override public boolean cancelled() { return cancelDownload; }
+                    @Override public boolean cancelled() { return d.stopped(); }
                 });
             File got = new File(dir, "Lossless.dll");
             if (files == 0 || !got.isFile()) return "Lossless.dll is not among Lossless Scaling's files on Steam.";
             if (!FrameGen.isPeFile(got)) return "The downloaded file is not a Windows DLL.";
-            File target = FrameGen.dll(activity);
+            File target = FrameGen.dll(app);
             target.delete();
             if (!got.renameTo(target)) return "Lossless.dll could not be saved.";
             return null;

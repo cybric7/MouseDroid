@@ -30,6 +30,9 @@ Mouse.dll                   MouseSettings.Utility.DisplayUtility         IsUltra
 # steps and its "unlimited" all ran at 30; both become a real target frame rate.
 *  redirect  UnityEngine.QualitySettings::set_vSyncCount     MouseDroid.Compat.dll  MouseDroid.FrameRate::SetVSyncCount
 *  redirect  UnityEngine.Application::set_targetFrameRate    MouseDroid.Compat.dll  MouseDroid.FrameRate::SetTargetFrameRate
+# ── Walking (tools/compat/Walking.cs) ──
+# On Android a frame can last next to no time, and the game then lost all its walking speed.
+Mouse.dll                   Mouse.CharacterMovement.MouseCharacterController  ClampVelocity                         call:MouseDroid.Compat.dll|MouseDroid.Walking::ClampVelocity|arg1,arg2
 # ── UI on screens narrower than 16:9 (tools/compat/UiFit.cs) ──
 # The game scales its canvases with the screen's height, which pushes the gun, the notebook and the
 # HUD corners off a squarish screen; narrower than a canvas' reference shape, scale with the width.

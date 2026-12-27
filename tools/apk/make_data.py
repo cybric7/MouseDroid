@@ -72,9 +72,14 @@ def fix_crcs(cat):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import patch_catalog_inplace as pci
     if os.path.exists(CRC_CACHE):
-        pci._CRC_CACHE.update({tuple(json.loads(k)): v for k, v in json.load(open(CRC_CACHE)).items()})
+        try:
+            pci._CRC_CACHE.update({tuple(json.loads(k)): v for k, v in json.load(open(CRC_CACHE)).items()})
+        except ValueError:
+            pass            # cut off while it was written: the sums are made again
     out = pci.edit_crc(cat, ORIG_BUNDLES, NEW_BUNDLES)
-    json.dump({json.dumps(list(k)): v for k, v in pci._CRC_CACHE.items()}, open(CRC_CACHE, 'w'))
+    with open(CRC_CACHE + '.part', 'w') as f:
+        json.dump({json.dumps(list(k)): v for k, v in pci._CRC_CACHE.items()}, f)
+    os.replace(CRC_CACHE + '.part', CRC_CACHE)
     return out
 
 

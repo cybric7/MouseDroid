@@ -21,6 +21,7 @@ import in.dragonbra.javasteam.enums.EResult;
 import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientBeginFileUpload_Request;
 import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientBeginFileUpload_Response;
 import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientCommitFileUpload_Request;
+import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientCommitFileUpload_Response;
 import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientDeleteFile_Request;
 import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientFileDownload_Request;
 import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.CCloud_ClientFileDownload_Response;
@@ -122,8 +123,6 @@ final class SteamCloud
         // identical to the PC's). No upload was started, so there is no lease to commit either.
         if (begin.getResult() == EResult.DuplicateRequest) return false;
         check(begin.getResult(), "start uploading " + path);
-        // The commit must happen whatever the transfers do: Steam holds a lease on the name until it
-        // does, and refuses new uploads of the file (TooManyPending) meanwhile.
         boolean ok = false;
         try
         {
@@ -155,15 +154,30 @@ final class SteamCloud
         }
         finally
         {
-            try
-            {
-                cloud.clientCommitFileUpload(CCloud_ClientCommitFileUpload_Request.newBuilder()
-                    .setAppid(appId).setFilename(path).setFileSha(ByteString.copyFrom(sha))
-                    .setTransferSucceeded(ok).build()).toFuture().get(30, TimeUnit.SECONDS);
-            }
-            catch (Exception e) { LauncherLog.log("Cloud commit failed for " + path, e); }
+            // The commit must happen whatever the transfers do: Steam holds a lease on the name until
+            // it does, and refuses new uploads of the file (TooManyPending) meanwhile. The transfer's
+            // own error is the one that goes on from here.
+            if (!ok)
+                try { commit(appId, path, sha, false); }
+                catch (Exception e) { LauncherLog.log("Cloud commit failed for " + path, e); }
         }
+        // Only this makes it the cloud's file. Without Steam's yes it must not count as sent: the
+        // sync would record it as agreed, and next time put the cloud's older save over this one.
+        commit(appId, path, sha, true);
         return true;
+    }
+
+    private void commit(int appId, String path, byte[] sha, boolean transferred) throws Exception
+    {
+        ServiceMethodResponse<CCloud_ClientCommitFileUpload_Response.Builder> r = cloud.clientCommitFileUpload(
+            CCloud_ClientCommitFileUpload_Request.newBuilder()
+                .setAppid(appId).setFilename(path).setFileSha(ByteString.copyFrom(sha))
+                .setTransferSucceeded(transferred).build())
+            .toFuture().get(30, TimeUnit.SECONDS);
+        if (!transferred) return;
+        check(r.getResult(), "finish uploading " + path);
+        if (r.getBody().hasFileCommitted() && !r.getBody().getFileCommitted())
+            throw new Exception("Steam Cloud did not keep " + path);
     }
 
     void delete(int appId, String path) throws Exception

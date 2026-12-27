@@ -2,6 +2,7 @@ package dev.mousedroid.launcher;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,7 +18,7 @@ import java.io.File;
  * The launcher's "Game files" card: the player's own copy of the game, downloaded from their
  * Steam library or pointed at in a folder they copied from a PC (GameFiles).
  */
-final class GameCard
+final class GameCard implements Download.Card
 {
     private final Activity activity;
     private final FrameGenCard.Host steam;
@@ -27,7 +28,6 @@ final class GameCard
     private TextView state, detail;
     private Button download, choose, delete;
     private ProgressBar bar;
-    private volatile boolean downloading, cancel;
     private volatile long sizeCache = -1;
     private File sizeOf;
 
@@ -70,12 +70,13 @@ final class GameCard
         row.addView(delete, Ui.weight(activity, 8));
         card.addView(row, Ui.matchWrap(activity, 10));
         refresh();
+        Download.GAME.attach(this);
         return section.root;
     }
 
     void refresh()
     {
-        if (state == null || downloading) return;
+        if (state == null || Download.GAME.running()) return;
         File chosen = GameFiles.chosen(activity);
         String chosenProblem = chosen == null ? null : GameFiles.problemWith(chosen);
         File current = GameFiles.current(activity);
@@ -162,53 +163,58 @@ final class GameCard
 
     private void onDownload()
     {
-        if (downloading) { cancel = true; state.setText("Stopping…"); return; }
+        if (Download.GAME.running()) { Download.GAME.stop("Stopping…"); return; }
         TokenStore.Credentials c = steam.credentials();
         if (c == null) { steam.signIn(this::onDownload); return; }
-        downloading = true;
-        cancel = false;
-        state.setText("Connecting to Steam…");
+        final Context app = activity.getApplicationContext();
+        Download.GAME.start("Game-download", "Connecting to Steam…", d ->
+        {
+            String problem = run(app, c, d);
+            LauncherLog.log(problem == null ? "Game files downloaded from Steam" : "Game download: " + problem);
+            return problem;
+        });
+    }
+
+    /** The running download, also one that another screen started before this one was made. */
+    @Override public void downloading(Download d)
+    {
+        state.setText(d.text);
         detail.setText("Keep this screen open. A download that stops carries on where it was.");
         detail.setVisibility(TextView.VISIBLE);
-        bar.setProgress(0);
+        bar.setProgress(d.permille);
         bar.setVisibility(ProgressBar.VISIBLE);
         download.setText("Stop");
+        Ui.enable(download, true);
         Ui.enable(choose, false);
         Ui.enable(delete, false);
         activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        Thread t = new Thread(() ->
-        {
-            final String problem = run(c);
-            main.post(() ->
-            {
-                downloading = false;
-                if (activity.isDestroyed()) return;
-                activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                LauncherLog.log(problem == null ? "Game files downloaded from Steam" : "Game download: " + problem);
-                if (problem != null && !cancel)
-                    new AlertDialog.Builder(activity).setTitle("The download did not finish").setMessage(problem)
-                        .setPositiveButton("OK", null).show();
-                sizeOf = null;
-                refresh();
-            });
-        }, "Game-download");
-        t.setDaemon(true);
-        t.start();
+    }
+
+    @Override public void ended(String problem, boolean stopped)
+    {
+        if (activity.isDestroyed()) return;
+        activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (problem != null && !stopped)
+            new AlertDialog.Builder(activity).setTitle("The download did not finish").setMessage(problem)
+                .setPositiveButton("OK", null).show();
+        sizeOf = null;
+        refresh();
     }
 
     /** The whole Windows depot into the download folder. Null, or what went wrong. */
-    private String run(TokenStore.Credentials c)
+    private static String run(Context app, TokenStore.Credentials c, Download d)
     {
-        File dir = GameFiles.downloadDir(activity);
+        File dir = GameFiles.downloadDir(app);
         SteamSession s = new SteamSession();
         try
         {
-            GameFiles.unmarkDownloaded(activity);
+            GameFiles.unmarkDownloaded(app);
             s.logOn(c);
             final long[] shown = { 0 };
             SteamDepot.download(s, GameFiles.APP, GameFiles.DEPOT, name -> true, dir, new SteamDepot.Listener()
             {
-                private long startBytes = -1, startTime;
+                private volatile long startBytes = -1;
+                private long startTime;
 
                 @Override public void progress(long done, long total)
                 {
@@ -223,14 +229,15 @@ final class GameCard
                     final String text = "Downloading: " + SteamDepot.megabytes(done) + " of " + SteamDepot.megabytes(total)
                         + (rate > 0 ? String.format(java.util.Locale.ROOT, "  ·  %.1f MB/s", rate / 1048576.0) : "");
                     final int permille = total > 0 ? (int) (done * 1000 / total) : 0;
-                    main.post(() -> { if (downloading && !cancel) { state.setText(text); bar.setProgress(permille); } });
+                    d.show(text, permille);
                 }
-                @Override public void status(String text) {}
-                @Override public boolean cancelled() { return cancel; }
+                // Before the first byte: what it is waiting for. Afterwards it names every file.
+                @Override public void status(String text) { if (startBytes < 0) d.show(text, 0); }
+                @Override public boolean cancelled() { return d.stopped(); }
             });
             String problem = GameFiles.problemWith(dir);
             if (problem != null) return "Steam's files are not the game this app expects. " + problem;
-            GameFiles.markDownloaded(activity);
+            GameFiles.markDownloaded(app);
             return null;
         }
         catch (SteamDepot.NotOwnedException e)

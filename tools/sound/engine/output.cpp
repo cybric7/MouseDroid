@@ -63,7 +63,6 @@ static std::atomic<int> g_write{0}, g_read{0};     // blocks
 static int g_read_off = 0;                         // frames into the block being read
 static std::atomic<bool> g_run{false};
 static std::thread g_mixer;
-static AAudioStream* g_stream;
 static std::atomic<bool> g_paused{false};
 static std::atomic<int64_t> g_short{0}, g_short_frames{0};   // callbacks the ring could not fill
 
@@ -110,6 +109,38 @@ static void cap_write(const float* b, int frames)
     if (g_cap_frames >= g_cap_limit) { cap_header(); fclose(g_cap); g_cap = nullptr; tracef("output: capture done"); }
 }
 
+// ---------------------------------------------------------------- the stream
+// It belongs to the mixer thread; the other threads only leave notes for it (g_paused, g_broken).
+// When its device goes away (a headset is unplugged) it is closed and another one opened, again
+// and again until there is a device. In the background it is paused and none is opened.
+static const double kRetry = 0.5;                  // seconds between two tries
+static AAudioStream* g_stream;
+static bool g_stream_paused = false;               // what the stream was last told
+static double g_next_try = 0;
+static bool g_no_device = false;                   // the last try failed (for the log: told once)
+static std::atomic<AAudioStream*> g_broken{nullptr};   // the stream AAudio reported an error for
+
+static bool open_stream();
+
+static void close_stream()
+{
+    if (g_stream) AAudioStream_close(g_stream);
+    g_stream = nullptr;
+}
+
+static void tend_stream()
+{
+    bool pause = g_paused;
+    AAudioStream* broken = g_broken.exchange(nullptr);
+    if (g_stream && broken == g_stream) close_stream();
+    if (g_stream && pause != g_stream_paused) {
+        aaudio_result_t r = pause ? AAudioStream_requestPause(g_stream) : AAudioStream_requestStart(g_stream);
+        g_stream_paused = pause;
+        if (!pause && r != AAUDIO_OK) close_stream();    // its device went away in the background
+    }
+    if (!g_stream && !pause && now_s() >= g_next_try) open_stream();
+}
+
 static void mixer_loop()
 {
     pthread_setname_np(pthread_self(), "mousesound mix");
@@ -117,6 +148,7 @@ static void mixer_loop()
     tracef("output: mixer thread priority %s (nice %d)", pr == 0 ? "raised" : "not raised", getpriority(PRIO_PROCESS, 0));
     int64_t reported = 0; double last = now_s();
     while (g_run) {
+        tend_stream();
         if (now_s() - last > 10) {
             last = now_s();
             int64_t n = g_short;
@@ -157,6 +189,7 @@ static void error_cb(AAudioStream*, void*, aaudio_result_t err);
 
 static bool open_stream()
 {
+    g_next_try = now_s() + kRetry;
     AAudioStreamBuilder* b = nullptr;
     if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return false;
     AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_FLOAT);
@@ -169,36 +202,37 @@ static bool open_stream()
     AAudioStreamBuilder_setErrorCallback(b, error_cb, nullptr);
     aaudio_result_t r = AAudioStreamBuilder_openStream(b, &g_stream);
     AAudioStreamBuilder_delete(b);
-    if (r != AAUDIO_OK) { logf("AAudio: cannot open a stream: %s", AAudio_convertResultToText(r)); g_stream = nullptr; return false; }
+    if (r == AAUDIO_OK) r = AAudioStream_requestStart(g_stream);
+    else g_stream = nullptr;
+    if (r != AAUDIO_OK) {
+        if (!g_no_device) tracef("output: cannot open a stream: %s, trying again", AAudio_convertResultToText(r));
+        g_no_device = true;
+        close_stream();
+        return false;
+    }
+    g_no_device = false; g_stream_paused = false;
     g_engine.out_rate = AAudioStream_getSampleRate(g_stream);
-    r = AAudioStream_requestStart(g_stream);
-    tracef("output: AAudio %d Hz, %d channels, burst %d frames%s", AAudioStream_getSampleRate(g_stream),
-           AAudioStream_getChannelCount(g_stream), AAudioStream_getFramesPerBurst(g_stream),
-           r == AAUDIO_OK ? "" : " (start failed)");
-    return r == AAUDIO_OK;
+    tracef("output: AAudio %d Hz, %d channels, burst %d frames", AAudioStream_getSampleRate(g_stream),
+           AAudioStream_getChannelCount(g_stream), AAudioStream_getFramesPerBurst(g_stream));
+    return true;
 }
 
-static void reopen_thread()
-{
-    if (g_stream) { AAudioStream_close(g_stream); g_stream = nullptr; }
-    open_stream();
-}
-
-static void error_cb(AAudioStream*, void*, aaudio_result_t err)
+static void error_cb(AAudioStream* s, void*, aaudio_result_t err)
 {
     // Called on an AAudio thread; the stream may not be closed from here.
     logf("AAudio: stream error %s, reopening", AAudio_convertResultToText(err));
-    if (err == AAUDIO_ERROR_DISCONNECTED) std::thread(reopen_thread).detach();
+    g_broken = s;
 }
 
 bool output_start()
 {
     if (g_run) return true;
-    if (!open_stream()) return false;
+    g_broken = nullptr;
+    bool ok = open_stream();                         // else the mixer thread tries again
     cap_open();
     g_run = true;
     g_mixer = std::thread(mixer_loop);
-    return true;
+    return ok;
 }
 
 void output_stop()
@@ -206,14 +240,14 @@ void output_stop()
     if (!g_run) return;
     g_run = false;
     if (g_mixer.joinable()) g_mixer.join();
-    if (g_stream) { AAudioStream_requestStop(g_stream); AAudioStream_close(g_stream); g_stream = nullptr; }
+    if (g_stream) AAudioStream_requestStop(g_stream);
+    close_stream();
 }
 
 void output_pause(bool pause)
 {
     if (g_paused == pause) return;
     g_paused = pause;
-    if (g_stream) { if (pause) AAudioStream_requestPause(g_stream); else AAudioStream_requestStart(g_stream); }
     tracef("output: %s", pause ? "suspended" : "resumed");
 }
 
