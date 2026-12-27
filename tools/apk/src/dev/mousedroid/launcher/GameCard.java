@@ -213,7 +213,8 @@ final class GameCard implements Download.Card
             final long[] shown = { 0 };
             SteamDepot.download(s, GameFiles.APP, GameFiles.DEPOT, name -> true, dir, new SteamDepot.Listener()
             {
-                private long startBytes = -1, startTime;
+                private volatile long startBytes = -1;
+                private long startTime;
 
                 @Override public void progress(long done, long total)
                 {
@@ -230,7 +231,8 @@ final class GameCard implements Download.Card
                     final int permille = total > 0 ? (int) (done * 1000 / total) : 0;
                     d.show(text, permille);
                 }
-                @Override public void status(String text) {}
+                // Before the first byte: what it is waiting for. Afterwards it names every file.
+                @Override public void status(String text) { if (startBytes < 0) d.show(text, 0); }
                 @Override public boolean cancelled() { return d.stopped(); }
             });
             String problem = GameFiles.problemWith(dir);

@@ -1,6 +1,7 @@
 package dev.mousedroid.launcher;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
@@ -49,8 +50,8 @@ import kotlinx.coroutines.future.FutureKt;
  * Resumable at the level of Steam's own chunks (about 1 MB each): a file is written to
  * "<name>.part"; when a run starts again, every chunk already there is recognised by its SHA-1
  * (which is the chunk's id in the manifest) and not fetched again. A file is renamed to its real
- * name only when all of it is there, so a finished file never has to be checked twice by content:
- * its length is enough.
+ * name only when all of it is there. A finished file is compared with the manifest by content
+ * every time: an update of the game can change one and leave its length as it was.
  *
  * The protocol is JavaSteam's (MIT); the same calls D:\Games\Bloodborne-Android makes for its
  * Lossless.dll download, here with several chunks in flight.
@@ -232,24 +233,6 @@ final class SteamDepot
         }
         final long totalBytes = total;
         final AtomicLong done = new AtomicLong();
-        // Finished by an earlier run (a file gets its name only when complete): nothing to fetch.
-        List<FileData> todo = new ArrayList<>();
-        int count = 0;
-        long missing = 0;
-        for (FileData f : wanted)
-        {
-            File target = new File(dir, f.getFileName().replace('\\', '/'));
-            if (target.isFile() && target.length() == f.getTotalSize()) { done.addAndGet(f.getTotalSize()); count++; }
-            else { todo.add(f); missing += f.getTotalSize(); }
-        }
-        listener.progress(done.get(), totalBytes);
-        if (todo.isEmpty()) return count;
-        dir.mkdirs();
-        long free = dir.getUsableSpace();
-        if (free > 0 && free < missing + (256L << 20))
-            throw new IOException("Not enough free space: " + megabytes(missing) + " still to download, "
-                + megabytes(free) + " free.");
-
         final AtomicInteger nextServer = new AtomicInteger();
         final java.util.concurrent.atomic.AtomicReference<Exception> failure = new java.util.concurrent.atomic.AtomicReference<>();
         final AtomicInteger finished = new AtomicInteger();
@@ -264,6 +247,28 @@ final class SteamDepot
         });
         try
         {
+            // Finished by an earlier run, and still what Steam has: nothing to fetch.
+            listener.status("Checking the files already here…");
+            List<Future<Boolean>> current = new ArrayList<>();
+            for (FileData f : wanted)
+                current.add(pool.submit(() -> isCurrent(new File(dir, f.getFileName().replace('\\', '/')), f, listener)));
+            List<FileData> todo = new ArrayList<>();
+            int count = 0;
+            long missing = 0;
+            for (int i = 0; i < wanted.size(); i++)
+            {
+                FileData f = wanted.get(i);
+                if (finished(current.get(i))) { done.addAndGet(f.getTotalSize()); count++; }
+                else { todo.add(f); missing += f.getTotalSize(); }
+            }
+            listener.progress(done.get(), totalBytes);
+            if (todo.isEmpty()) return count;
+            dir.mkdirs();
+            long free = dir.getUsableSpace();
+            if (free > 0 && free < missing + (256L << 20))
+                throw new IOException("Not enough free space: " + megabytes(missing) + " still to download, "
+                    + megabytes(free) + " free.");
+
             for (FileData f : todo)
             {
                 while (!open.tryAcquire(200, TimeUnit.MILLISECONDS))
@@ -336,6 +341,29 @@ final class SteamDepot
         {
             pool.shutdownNow();
         }
+    }
+
+    /** Whether a file is there and has the content the manifest names (its SHA-1). */
+    private static boolean isCurrent(File file, FileData f, Listener listener) throws Exception
+    {
+        if (!file.isFile() || file.length() != f.getTotalSize()) return false;
+        byte[] want = f.getFileHash();
+        if (want == null || want.length != 20) return true;   // Steam gave none: the length has to do
+        MessageDigest sha = MessageDigest.getInstance("SHA-1");
+        byte[] buffer = new byte[(int) Math.max(1, Math.min(1 << 20, file.length()))];
+        try (FileInputStream in = new FileInputStream(file))
+        {
+            int n;
+            while ((n = in.read(buffer)) > 0) { check(listener); sha.update(buffer, 0, n); }
+        }
+        catch (IOException e) { return false; }   // cannot be read: fetch it again
+        return Arrays.equals(sha.digest(), want);
+    }
+
+    private static boolean finished(Future<Boolean> f) throws Exception
+    {
+        try { return f.get(); }
+        catch (ExecutionException e) { throw e.getCause() instanceof Exception ? (Exception) e.getCause() : e; }
     }
 
     /** One chunk into its place in the file, unless what is there already is that chunk. */
