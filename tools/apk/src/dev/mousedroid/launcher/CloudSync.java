@@ -33,6 +33,7 @@ import java.util.TreeSet;
  * phone and cloud agreed (the "base"). A side whose content differs from the base has changed.
  * Only one side changed -> copy it over (or delete, if that side deleted it). Both changed ->
  * conflict, the user picks a side for the whole set (slots and profile belong together).
+ * A phone with no save at all has lost them, not deleted them: the base is forgotten.
  * The cloud side's content is Steam's SHA-1 when it reports one. For MOUSE it reports none, so a
  * cloud file is known by the timestamp recorded with the base; a file whose timestamp is new is
  * downloaded once and compared by content (saves are small).
@@ -113,11 +114,45 @@ final class CloudSync
 
     static File backupRoot(Context c) { return new File(c.getExternalFilesDir(null), "SaveBackups"); }
 
+    /** The save files on the phone by name; none when the game has not saved yet. */
+    private static Map<String, File> localSaves(Context context) throws Exception
+    {
+        if (context.getExternalFilesDir(null) == null) throw new Exception("this phone's storage is not available right now");
+        File dir = saveDir(context);
+        File[] files = dir.listFiles();
+        if (files == null && dir.exists()) throw new Exception("the save folder on this phone cannot be read");
+        Map<String, File> locals = new HashMap<>();
+        if (files != null)
+            for (File f : files)
+                if (f.isFile() && f.getName().endsWith(".rsf") && !f.getName().startsWith(".")) locals.put(f.getName(), f);
+        return locals;
+    }
+
+    /**
+     * Call this before the game starts. When the phone's saves are gone (the folder was deleted, say) the
+     * record of the last sync goes too: with it, the next sync would take the new profile the game
+     * is about to write for the newest one, and every save the game does not write for a deleted one.
+     */
+    static void beforeGame(Context context)
+    {
+        try { if (localSaves(context).isEmpty()) Manifest.forget(context); }
+        catch (Exception e) { LauncherLog.log("Could not look at the phone's saves", e); }
+    }
+
     // ── planning ───────────────────────────────────────────────────────────────────────────
 
     static Plan plan(Context context, SteamCloud cloud, String account, Mode mode) throws Exception
     {
         File dir = saveDir(context);
+        Map<String, File> locals = localSaves(context);
+        if (locals.isEmpty())
+        {
+            // The game never deletes its profile, so a phone without a single save has lost them; the
+            // player did not delete them one by one. The record of the last sync would say they
+            // did, and every save would be deleted from the cloud as well. Without it they come back.
+            if (mode == Mode.PHONE_WINS) throw new Exception("there are no saves on this phone to put in Steam Cloud");
+            Manifest.forget(context);
+        }
         Plan plan = new Plan();
 
         List<SteamCloud.CloudFile> all = cloud.list(APP_ID);
@@ -132,12 +167,6 @@ final class CloudSync
             remote.put(rest, f);
         }
         LauncherLog.log("Cloud: " + all.size() + " file(s), " + remote.size() + " save file(s) under " + plan.prefix);
-
-        Map<String, File> locals = new HashMap<>();
-        File[] files = dir.listFiles();
-        if (files != null)
-            for (File f : files)
-                if (f.isFile() && f.getName().endsWith(".rsf") && !f.getName().startsWith(".")) locals.put(f.getName(), f);
 
         Manifest base = Manifest.load(context, account);
         boolean baseChanged = false;

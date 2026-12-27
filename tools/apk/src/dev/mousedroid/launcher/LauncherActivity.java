@@ -474,6 +474,7 @@ public class LauncherActivity extends Activity
         {
             Intent i = new Intent();
             i.setClassName(getPackageName(), GAME_ACTIVITY);
+            CloudSync.beforeGame(this);
             returningFromGame = true;
             status.setText("");
             startActivity(i);
