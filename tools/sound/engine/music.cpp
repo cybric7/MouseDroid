@@ -57,6 +57,17 @@ void MusicCtx::on_empty(Engine& e)
     e.release(p);
 }
 
+// Stopped while it waits for a switch, no segment is left whose end would end the music as well.
+// Its own reference goes over to a timer, which ends it with the next block: here stop_where is
+// still going through live_groups.
+void MusicCtx::on_stop(Engine& e)
+{
+    if (!holding || cur || planned) return;
+    holding = false;
+    e.add_timer(0, this, obj, 0, [](Engine&) {});
+    live--;
+}
+
 // A switch container on the way down selects nothing (yet): the music waits, silent, for a
 // state or switch that makes it select something, as Wwise's does.
 static bool waiting(const MusicCtx& m)

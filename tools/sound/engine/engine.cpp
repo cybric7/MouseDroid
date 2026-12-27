@@ -761,7 +761,7 @@ uint32_t Engine::post_event(uint32_t event, uint64_t o, uint32_t flags, void* co
 void Engine::stop_where(const std::function<bool(const Voice&)>& vm, const std::function<bool(const Group&, uint64_t)>& gm,
                         int fade_ms, int curve)
 {
-    for (Group* s : live_groups) if (gm(*s, s->object())) s->stopped = true;
+    for (Group* s : live_groups) if (gm(*s, s->object())) { s->stopped = true; s->on_stop(*this); }
     for (auto& t : timers)
         if (!t.cancelled && t.g && gm(*t.g, t.obj) && (t.node || t.g->stopped)) t.cancelled = true;
     for (Voice* v : voices) {

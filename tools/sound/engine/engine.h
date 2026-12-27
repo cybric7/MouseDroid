@@ -54,6 +54,7 @@ struct Group {
     bool stopped = false;
     virtual ~Group() = default;
     virtual void on_empty(Engine& e) = 0;
+    virtual void on_stop(Engine&) {}                 // stopped, by stop_where
     virtual uint64_t object() const { return 0; }    // its game object (stop matching)
 };
 
@@ -208,6 +209,7 @@ struct MusicCtx : Group {
     std::map<uint32_t, int> seq_tracks;                        // sequence tracks: next sub-track
     uint64_t object() const override { return obj; }
     void on_empty(Engine& e) override;
+    void on_stop(Engine& e) override;
 };
 
 struct CallbackRec;                     // api.cpp
