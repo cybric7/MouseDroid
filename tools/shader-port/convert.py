@@ -329,6 +329,27 @@ def build_program(stages, spirvs, d3d_vs_sub):
 
 # ── batch driver ───────────────────────────────────────────────────────────
 
+def write_file(path, data):
+    """The whole file, or an error and no file. open(path).write(data) can leave an empty one
+    behind on a full disk without a word, and it would count as finished from then on."""
+    with open(path + '.part', 'wb' if isinstance(data, bytes) else 'w') as f:
+        f.write(data)
+    os.replace(path + '.part', path)
+
+
+def check_room(folder):
+    """Raises OSError when nothing more fits on the disk.
+
+    unityvk does not notice a full disk: what it wrote is then empty or cut short, which looks
+    like a shader that cannot be converted. So this is asked before a failure is believed."""
+    p = os.path.join(folder, f'_room{os.getpid()}')
+    try:
+        with open(p, 'wb') as f:
+            f.write(os.urandom(1 << 20)); f.flush(); os.fsync(f.fileno())
+    finally:
+        if os.path.exists(p): os.remove(p)
+
+
 def _run_parallel(mode, jobs, work, n=os.cpu_count() or 4):
     if not jobs:
         return
@@ -355,39 +376,48 @@ class Converter:
         return os.path.join(self.cache, key[:2], key)
 
     def result(self, key):
-        d = self._dir(key)
-        try:
+        d = self._dir(key); status = self.result_status(key)
+        if status == 'ok':
             return open(os.path.join(d, 'sub.bin'), 'rb').read(), open(os.path.join(d, 'params.bin'), 'rb').read()
-        except FileNotFoundError:
-            pass
-        e = os.path.join(d, 'error.txt')
-        if os.path.exists(e):
-            raise ConvertError(open(e, encoding='utf-8', errors='replace').read())
+        if status == 'error':
+            raise ConvertError(open(os.path.join(d, 'error.txt'), encoding='utf-8', errors='replace').read())
         return None
 
     def submit(self, stages, d3d_vs_sub, shader=None):
+        """A program that failed in an earlier run is tried again: there are few, and that run may
+        have had a full disk."""
         for st in stages: st.shader = shader
         key = program_key(stages, shader)
-        if key not in self.pending and self.result_status(key) is None:
+        if key not in self.pending and self.result_status(key) != 'ok':
             self.pending[key] = (stages, d3d_vs_sub)
         return key
 
     def result_status(self, key):
         d = self._dir(key)
-        if os.path.exists(os.path.join(d, 'params.bin')): return 'ok'
+        size = lambda f: os.path.getsize(os.path.join(d, f)) if os.path.exists(os.path.join(d, f)) else 0
+        if size('sub.bin') and size('params.bin'): return 'ok'      # empty: left by a full disk
         if os.path.exists(os.path.join(d, 'error.txt')): return 'error'
         return None
 
     def run(self):
+        """Converts what was submitted, and what fails once more from the start: the fault can have
+        been the moment's (no room for a while, unityvk killed) and not the shader's."""
+        for _ in range(2):
+            self._convert()
+            self.pending = {k: v for k, v in self.pending.items() if self.result_status(k) != 'ok'}
+        self.pending = {}
+
+    def _convert(self):
         if not self.pending:
             return
         work = os.path.join(self.cache, '_jobs'); os.makedirs(work, exist_ok=True)
         hl = []
         for key, (stages, _) in self.pending.items():
             d = self._dir(key); os.makedirs(d, exist_ok=True)
+            for f in os.listdir(d): os.remove(os.path.join(d, f))   # of a run that was cut off
             paths = []
             for i, st in enumerate(stages):
-                p = os.path.join(d, f'{i}.dxbc'); open(p, 'wb').write(st.dxbc); paths.append(p)
+                p = os.path.join(d, f'{i}.dxbc'); write_file(p, st.dxbc); paths.append(p)
             hl.append(f'{os.path.join(d, "s")}\t{HLSLCC_FLAGS:x}\t{"|".join(paths)}')
         # Said out loud because on a phone this is minutes ("Build on this phone" shows the lines).
         say = (lambda m: print(f'  {len(self.pending)} programs: {m}', flush=True)) if len(self.pending) >= 100 else (lambda m: None)
@@ -428,7 +458,6 @@ class Converter:
                 for f in os.listdir(d):
                     if f not in ('sub.bin', 'params.bin', 'error.txt'):
                         os.remove(os.path.join(d, f))
-        self.pending = {}
 
     def _fuse(self, key):
         """HLSLcc's GLSL per stage (s.N.glsl) -> the GLSL glslang gets (f.N.glsl), or error.txt."""
@@ -451,9 +480,13 @@ class Converter:
             if last is not None:
                 fused[last] = glslfix.flip_y(fused[last], STAGE_GLSL[keys[last]])
             for i, src in enumerate(fused):
-                open(os.path.join(d, f'f.{i}.glsl'), 'w').write(src)
+                write_file(os.path.join(d, f'f.{i}.glsl'), src)
         except (ConvertError, glslfix.FuseError) as e:
-            open(os.path.join(d, 'error.txt'), 'w').write(str(e))
+            self._failed(d, e)
+
+    def _failed(self, d, e):
+        check_room(self.cache)
+        write_file(os.path.join(d, 'error.txt'), str(e))
 
     def _finish(self, key):
         """The stages' SPIR-V (f.N.spv) -> the Unity program (sub.bin, then params.bin), or error.txt."""
@@ -468,11 +501,13 @@ class Converter:
                 if not os.path.exists(p):
                     raise ConvertError('glslang: ' + open(p + '.err').read())
                 spirvs.append(open(p, 'rb').read())
+                if not spv.complete(spirvs[-1]):
+                    raise ConvertError(f'glslang: the output of stage {i} is cut short')
             sub, params = build_program(stages, spirvs, vsub)
-            open(os.path.join(d, 'sub.bin'), 'wb').write(sub)
-            open(os.path.join(d, 'params.bin'), 'wb').write(params)
+            write_file(os.path.join(d, 'sub.bin'), sub)
+            write_file(os.path.join(d, 'params.bin'), params)
         except ConvertError as e:
-            open(os.path.join(d, 'error.txt'), 'w').write(str(e))
+            self._failed(d, e)
 
     def _each(self, fn, done):
         """fn(key) for every pending program.

@@ -10,6 +10,10 @@ def instrs(b):
     while p < len(w):
         ln = w[p] >> 16; yield w[p] & 0xFFFF, w[p + 1:p + ln], p; p += ln
 
+def complete(b):
+    """A module ends with the end of a function (OpFunctionEnd); a file that was cut short does not."""
+    return len(b) > 20 and len(b) % 4 == 0 and b[-4:] == struct.pack('<I', 1 << 16 | 56)
+
 def _str(ws):
     b = struct.pack('<%dI' % len(ws), *ws); return b[:b.index(0)].decode()
 
