@@ -1,8 +1,8 @@
 """D3D11 -> Vulkan conversion of Unity Shader objects.
 
-Per pass, each D3D fragment variant is paired with the vertex variant Unity
-would select for the same keyword state, and the pair becomes one Vulkan
-subprogram (Vulkan keeps every stage in one program; D3D keeps them apart).
+Per pass, the D3D variants of the stages that Unity can select together become
+one Vulkan subprogram (Vulkan keeps every stage in one program; D3D keeps them
+apart and selects a variant for each).
 Each stage goes DXBC (+ rebuilt RDEF) -> HLSLcc -> GLSL (samplers fused) ->
 glslang -> SPIR-V -> SMOL-V, the same road Unity's own Vulkan compile takes.
 
@@ -42,8 +42,20 @@ class ConvertError(Exception):
 
 # ── pairing ────────────────────────────────────────────────────────────────
 
+def closest(keywords, variants):
+    """The variant the engine takes when none has exactly these keywords
+    (ShaderLab::Program::FindBestMatchingSubProgram): the first with the best score."""
+    return max(variants, key=lambda v: len(v[0] & keywords) - 16 * len(v[0] - keywords))
+
+
 def pair_programs(ps):
-    """[(slot, {stagekey: (sp, pblob)})] -- one entry per Vulkan program to build."""
+    """[(slot, {stagekey: (sp, pblob)})] -- one entry per Vulkan program to build.
+
+    D3D selects a variant for every stage by itself, so all variants that agree on the keywords
+    both stages know can meet, and each such combination needs a program. One per fragment
+    variant is not enough: the pass that marks what a light can reach (StencilDeferred, Stencil
+    Volume) has one fragment variant and two vertex variants, and without the _SPOT one the
+    light of every spot lamp ends a metre away from it."""
     stages = {k: subprograms(ps[k], PLAT_D3D) for k in STAGE_KEYS}
     masks = {k: frozenset(ps[k]['m_SerializedKeywordStateMask']) for k in STAGE_KEYS}
     out = []
@@ -51,19 +63,15 @@ def pair_programs(ps):
     for si in slots:
         per = {k: [(frozenset(x[2]['m_KeywordIndices']), x) for x in stages[k] if x[0] == si] for k in STAGE_KEYS}
         lead = 'progFragment' if per['progFragment'] else 'progVertex'
+        rest = [k for k in STAGE_KEYS if k != lead and per[k]]
         for kl, xl in per[lead]:
-            combo = {lead: xl}
-            ok = True
-            for k in STAGE_KEYS:
-                if k == lead or not per[k]:
-                    continue
-                # the variant of stage k Unity would pick when the lead's keywords are on
-                m = [x for kk, x in per[k] if kk & masks[lead] == kl & masks[k]]
-                if not m:
-                    ok = False; break
-                combo[k] = m[0]
-            if ok:
-                out.append((si, combo))
+            combos = [{lead: (kl, xl)}]
+            for k in rest:
+                combos = [{**c, k: (kk, x)} for c in combos for kk, x in per[k]
+                          if all(kk & masks[o] == ko & masks[k] for o, (ko, _) in c.items())]
+            if not combos:      # the variant that belongs to it was stripped from the PC build
+                combos = [{lead: (kl, xl), **{k: closest(kl & masks[k], per[k]) for k in rest}}]
+            out += [(si, {k: x for k, (_, x) in c.items()}) for c in combos]
     return out
 
 

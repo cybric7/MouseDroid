@@ -31,8 +31,12 @@ D3D *and* Vulkan slices of the same 6000.3.13f1 compile.
 | 25 | SPIR-V (Vulkan) |
 
 **D3D keeps VS and PS as separate subprograms. Vulkan (type 25) puts every
-stage into ONE subprogram under `progVertex`; `progFragment` is empty.** The
-converter therefore pairs each D3D vertex variant with its fragment variant.
+stage into ONE subprogram under `progVertex`; `progFragment` is empty.** D3D
+picks a variant for each stage by itself, so the converter writes one program for
+every combination of variants that agree on the keywords both stages know (their
+`m_SerializedKeywordStateMask`s). The engine takes the program with exactly the
+keywords that are on, else the first with the highest score: keywords in common
+minus 16 for each one the program has beyond them.
 
 ## Subprogram entry
 
