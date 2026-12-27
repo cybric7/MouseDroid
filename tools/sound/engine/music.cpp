@@ -170,7 +170,7 @@ uint32_t Engine::music_next_segment(MusicCtx& m, size_t L)
             }
             m.stack[L].child = c;
             m.stack.resize(L + 1);
-            MusicCtx::Level lv; lv.node = cn;
+            MusicCtx::Level lv; lv.node = cn; lv.bank = node_owner(c);
             m.stack.push_back(lv);
         }
         return music_next_segment(m, L + 1);
@@ -259,7 +259,7 @@ SegPlay* Engine::music_play_segment(MusicCtx& m, uint32_t seg_id, double entry_a
     }
     auto* seg = static_cast<const Segment*>(n);
     auto* sp = new SegPlay;
-    sp->ctx = &m; sp->parent = &m; sp->pl = m.pl; sp->node = seg_id; sp->seg = seg;
+    sp->ctx = &m; sp->parent = &m; sp->pl = m.pl; sp->node = seg_id; sp->seg = seg; sp->bank = node_owner(seg_id);
     sp->t0 = entry_at - seg->entry / 1000.0;
     m.live++;
     live_groups.insert(sp);
@@ -321,7 +321,7 @@ void Engine::start_music(const Node* n, Group* g, uint64_t o, int fade_ms, int f
     m->window_t = now;
     live_groups.insert(m);
     g_music.insert(m);
-    MusicCtx::Level lv; lv.node = n;
+    MusicCtx::Level lv; lv.node = n; lv.bank = node_owner(n->id);
     m->stack.push_back(lv);
     uint32_t seg = music_next_segment(*m, 0);
     MusicFade f; f.time = fade_ms; f.curve = (uint8_t)fade_curve;
@@ -400,7 +400,7 @@ void Engine::music_transition(MusicCtx& m, size_t L, uint32_t newc)
     // the switch now plays its new child
     m.stack.resize(L + 1);
     m.stack[L].child = newc;
-    MusicCtx::Level lv; lv.node = node(newc);
+    MusicCtx::Level lv; lv.node = node(newc); lv.bank = node_owner(newc);
     if (!lv.node) return;
     m.stack.push_back(lv);
     SegPlay* sp = nullptr;

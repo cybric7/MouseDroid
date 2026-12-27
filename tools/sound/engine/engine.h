@@ -71,6 +71,7 @@ struct Playing : Group {
 // A continuous random/sequence container: plays its items one after the other.
 struct Seq : Group {
     const RanSeq* rs = nullptr;
+    std::shared_ptr<Bank> bank;         // keeps rs alive when its bank is unloaded
     uint64_t obj = 0;
     int loops_left = 1;                 // 0: for ever
     int items_left = 0;                 // in this loop
@@ -179,6 +180,7 @@ struct MusicCtx;
 struct SegPlay : Group {
     MusicCtx* ctx = nullptr;
     const Segment* seg = nullptr;
+    std::shared_ptr<Bank> bank;         // keeps seg alive when its bank is unloaded
     double t0 = 0;
     void on_empty(Engine& e) override;
     uint64_t object() const override;
@@ -191,6 +193,7 @@ struct MusicCtx : Group {
     struct ItemState { int loops_done = 0, pos = 0, cur = -1, picked = 0, count = 0; std::deque<int> hist; };
     struct Level {
         const Node* node = nullptr;
+        std::shared_ptr<Bank> bank;                            // keeps node alive when its bank is unloaded
         uint32_t child = 0;                                    // switch: the selected child
         bool done = false;                                     // segment: played
         std::map<const PlaylistItem*, ItemState> items;        // playlist: walking state

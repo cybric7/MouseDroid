@@ -542,7 +542,7 @@ void Engine::start_node(uint32_t id, Group* g, uint64_t o, int fade_ms, int fade
         auto* rs = static_cast<RanSeq*>(n);
         if (rs->continuous) {
             Seq* s = new Seq;
-            s->parent = g; s->pl = g->pl; s->node = id; s->rs = rs; s->obj = o;
+            s->parent = g; s->pl = g->pl; s->node = id; s->rs = rs; s->bank = node_owner(id); s->obj = o;
             s->loops_left = rs->loop; s->items_left = (int)rs->playlist.size();
             s->transition_ms = (int)rs->transition_time; s->fade_ms = fade_ms;
             live_groups.insert(s);
