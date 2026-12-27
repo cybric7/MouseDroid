@@ -99,6 +99,13 @@ int nBinds; { string name; int kind; ... }[nBinds]
 CBParam = { string name; int type, rows, cols, isMatrix, arraySize, offset }
 ```
 
+The first cbuffer has no name and size 0: its params are values outside any buffer. A
+Vulkan program lists its specialization constants there, `offset` = `stageMask << 24 |
+constant id`. The one that matters is `UNITY_RUNTIME_INSTANCING_ARRAY_SIZE` (int, constant
+0), the length of the tables in `UnityInstancing_…` buffers. HLSLcc declares it as 2, and
+`VKGpuProgram::Prepare` sets the real length only for programs that list it. Without the
+entry nothing complains, but every instance after the second reads past the table.
+
 In 6000.3 the D3D compile factors parameters shared across variants out into
 `m_CommonParameters` (cbuffers flagged `m_IsPartialCB`). The converter writes
 complete per-program parameter blocks and empties the common set.

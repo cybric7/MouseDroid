@@ -83,7 +83,8 @@ class Stage:
 #   5: ... recorded as texture parameters hlslcc_fbinput_N, which is where the engine looks
 #   6: structured buffers are named (they were written with an empty name and never bound)
 #   7: ... and textures are never renumbered onto a storage buffer's binding
-CONVERTER_VERSION = 10
+#  11: the length of instancing tables is listed, so the engine sets it (it stayed 2)
+CONVERTER_VERSION = 11
 
 
 # Debug overrides (debug_overrides.json beside this file), for printf-style shader
@@ -246,6 +247,7 @@ def build_program(stages, spirvs, d3d_vs_sub):
     cbuffers = {}   # unity name -> (cb dict, mask, binding)
     textures = {}   # name -> [mask, binding, extra]
     buffers = {}
+    constants = {}  # name -> [mask, constant id]
     for st, r in zip(stages, refl):
         mask = STAGE_MASK[st.key]
         d3d_cbs = {c['name']: c for c in st.params['cbuffers'] if c['name']}
@@ -290,8 +292,17 @@ def build_program(stages, spirvs, d3d_vs_sub):
                 textures[name] = [mask, (set_ << 16) | binding, extra]
         for name, set_, binding in _storage(r):
             buffers.setdefault(name, [0, (set_ << 16) | binding])[0] |= mask
+        for vid, dec in r['dec'].items():
+            for d in dec:
+                if d[0] == 'SpecId':
+                    constants.setdefault(r['names'][vid], [0, d[1]])[0] |= mask
 
-    params = dict(version=PARAMS_VERSION, cbuffers=[dict(name='', size=0, params=[], structs=[])], binds=[], tail=b'')
+    # Values outside any buffer: the specialization constants. VKGpuProgram::Prepare sets the
+    # length of the instancing tables (UNITY_RUNTIME_INSTANCING_ARRAY_SIZE) only if it is listed
+    # here. Left out, a table keeps the 2 entries HLSLcc declares, and every further instance of
+    # a draw reads past its end: decals, which are all drawn that way, came and went.
+    loose = [dict(name=n, type=1, rows=1, cols=1, matrix=0, arr=0, index=(m << 24) | i) for n, (m, i) in sorted(constants.items())]
+    params = dict(version=PARAMS_VERSION, cbuffers=[dict(name='', size=0, params=loose, structs=[])], binds=[], tail=b'')
     for name in sorted(cbuffers):
         cb, mask, binding = cbuffers[name]
         params['cbuffers'].append(dict(name=name, size=(cb['size'] + 15) & ~15,

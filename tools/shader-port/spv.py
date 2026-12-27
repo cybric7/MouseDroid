@@ -2,7 +2,7 @@
 import struct
 EXEC = {0: 'Vertex', 1: 'TessControl', 2: 'TessEval', 3: 'Geometry', 4: 'Fragment', 5: 'GLCompute'}
 SC = {0: 'UniformConstant', 1: 'Input', 2: 'Uniform', 3: 'Output', 4: 'Workgroup', 6: 'Private', 7: 'Function', 9: 'PushConstant', 12: 'StorageBuffer'}
-DEC = {0: 'RelaxedPrecision', 2: 'Block', 3: 'BufferBlock', 11: 'BuiltIn', 30: 'Location', 33: 'Binding', 34: 'DescriptorSet', 35: 'Offset', 6: 'ArrayStride', 7: 'MatrixStride', 5: 'ColMajor', 4: 'RowMajor', 31: 'Component', 14: 'Flat', 24: 'NonWritable', 25: 'NonReadable'}
+DEC = {0: 'RelaxedPrecision', 1: 'SpecId', 2: 'Block', 3: 'BufferBlock', 11: 'BuiltIn', 30: 'Location', 33: 'Binding', 34: 'DescriptorSet', 35: 'Offset', 6: 'ArrayStride', 7: 'MatrixStride', 5: 'ColMajor', 4: 'RowMajor', 31: 'Component', 14: 'Flat', 24: 'NonWritable', 25: 'NonReadable'}
 
 def instrs(b):
     w = struct.unpack('<%dI' % (len(b) // 4), b)
